@@ -1,0 +1,9 @@
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+frontend/dist
+seat_booking.db*
+db_backup_*
+.env
+.git
+*.log

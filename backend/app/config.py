@@ -1,0 +1,126 @@
+"""Application configuration loaded from environment variables."""
+
+from functools import lru_cache
+
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Placeholder secrets that are only acceptable for local development.
+_DEV_SECRETS = {
+    "dev-listings-webhook-secret-change-in-prod",
+    "seatguard-dev-jwt-secret-change-in-production-32bytes",
+    "dev-webhook-secret-change-in-prod",
+}
+
+
+class Settings(BaseSettings):
+    """Runtime settings for the Seat Booking System."""
+
+    app_name: str = "AVENUE · Discover More. Experience More."
+    environment: str = "development"
+    currency: str = "INR"
+
+    # Database: PostgreSQL in Docker/production; SQLite async fallback for zero-setup local dev.
+    database_url: str = "sqlite+aiosqlite:///./seat_booking.db"
+    db_echo: bool = False
+
+    # Redis: Used ONLY for seat-map caching, rate limiting, and optional waiting room.
+    # Never used as the source of truth for seat ownership.
+    redis_url: str | None = None
+
+    # Hold, sweeper, and automatic catalog sync configuration
+    hold_ttl_seconds: int = 300  # ~5 minutes per specification
+    sweeper_interval_seconds: float = 3.0
+    catalog_sync_interval_seconds: float = 60.0
+    district_feed_url: str | None = None
+    live_district_web_sync: bool = True
+    run_embedded_sweeper: bool = True
+
+    # Partner listings connector (see app/listings/). "sample" uses local fixture data and
+    # needs no credentials; set to "none" to turn the connector off.
+    listings_provider: str = "sample"
+    listings_sync_interval_seconds: float = 300.0
+    listings_push_enabled: bool = True
+    listings_webhook_secret: str = "dev-listings-webhook-secret-change-in-prod"
+    listings_sample_fixture_path: str | None = None
+    listings_sample_outbox_path: str = "./sample_partner_outbox.json"
+
+    # Rate limiting (sliding window)
+    rate_limit_enabled: bool = True
+    rate_limit_requests: int = 200
+    rate_limit_window_seconds: int = 60
+
+    # Seat map cache TTL
+    seat_map_cache_ttl_seconds: int = 15
+
+    # JWT Authentication & RBAC
+    jwt_secret_key: str = "seatguard-dev-jwt-secret-change-in-production-32bytes"
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = 60
+
+    # OAuth 2.0 Providers (optional external credentials; local consent flow when unset)
+    google_client_id: str | None = None
+    google_client_secret: str | None = None
+    github_client_id: str | None = None
+    github_client_secret: str | None = None
+    oauth_redirect_base_url: str = "http://127.0.0.1:5173"
+
+    # Mock payment webhook secret
+    webhook_secret: str = "dev-webhook-secret-change-in-prod"
+
+    # Comma-separated list of browser origins allowed by CORS ("*" for any).
+    cors_origins: str = "*"
+
+    # Demo accounts (rahul/priya/ananya/admin with well-known passwords). Defaults to on in
+    # development and off everywhere else. In production, set ADMIN_PASSWORD to create the
+    # first admin account instead.
+    seed_demo_users: bool | None = None
+    admin_username: str = "admin"
+    admin_password: str | None = None
+
+    # Built React app to serve from the API process (single-service hosting). Unset locally.
+    frontend_dist_dir: str | None = None
+
+    @property
+    def is_development(self) -> bool:
+        return self.environment.strip().lower() in ("development", "dev", "local", "test")
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()] or ["*"]
+
+    @model_validator(mode="after")
+    def _harden_for_production(self) -> "Settings":
+        # Hosting providers (Render, Heroku, Railway) hand out postgres:// URLs; use asyncpg.
+        url = self.database_url
+        for prefix in ("postgres://", "postgresql://"):
+            if url.startswith(prefix):
+                self.database_url = "postgresql+asyncpg://" + url[len(prefix):]
+                break
+        if self.seed_demo_users is None:
+            self.seed_demo_users = self.is_development
+        if not self.is_development:
+            weak = [
+                name
+                for name in ("jwt_secret_key", "webhook_secret", "listings_webhook_secret")
+                if getattr(self, name) in _DEV_SECRETS or len(getattr(self, name)) < 32
+            ]
+            if weak:
+                raise ValueError(
+                    "Refusing to start outside development with default or short secrets: "
+                    + ", ".join(n.upper() for n in weak)
+                    + ". Set each to a random value of at least 32 characters."
+                )
+        return self
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return cached settings singleton."""
+    return Settings()

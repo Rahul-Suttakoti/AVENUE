@@ -1,0 +1,24 @@
+{
+  "_about": "Fictional fixture catalog for the SAMPLE partner listings provider. Edit this file while the backend runs and the next sync picks up the change: add a showtime to create a show, edit one to update it, delete one to mark it removed. Times are IST; day_offset counts from today.",
+  "venues": [
+    {"id": "v-lakeside", "name": "Lakeside Arena", "city": "Bengaluru", "address": "Outer Ring Road, Bengaluru", "capacity": 160, "seats_per_row": 16},
+    {"id": "v-harbour", "name": "Harbourline Screens", "city": "Mumbai", "address": "Marine Lines, Mumbai", "capacity": 120, "seats_per_row": 12},
+    {"id": "v-kiln", "name": "The Kiln Comedy Room", "city": "Delhi NCR", "address": "Hauz Khas Village, New Delhi", "capacity": 80, "seats_per_row": 10},
+    {"id": "v-deccan", "name": "Deccan Sports Ground", "city": "Hyderabad", "address": "Gachibowli, Hyderabad", "capacity": 200, "seats_per_row": 20}
+  ],
+  "events": [
+    {"id": "e-monsoon-sessions", "title": "Monsoon Sessions: Indie Live", "domain": "CONCERTS", "category": "Live Music · Indie", "format_tag": "Hindi / English · 3h · Standing + Seated", "description": "An evening of independent bands from across the country. Sample partner listing."},
+    {"id": "e-last-signal", "title": "The Last Signal", "domain": "MOVIES", "category": "Sci-Fi · Thriller", "format_tag": "English · 2D · 2h 18m", "description": "A lighthouse keeper picks up a message from the future. Sample partner listing."},
+    {"id": "e-open-mic", "title": "Open Mic Night: Fresh Five", "domain": "COMEDY", "category": "Stand-up · Open Mic", "format_tag": "Hindi / English · 1h 30m · 16+", "description": "Five new comics, ten minutes each. Sample partner listing."},
+    {"id": "e-city-derby", "title": "City Derby: Hyderabad Hawks vs Deccan Chargers", "domain": "SPORTS", "category": "Football · League Match", "format_tag": "Live Match · 2h", "description": "League derby under lights. Sample partner listing."}
+  ],
+  "showtimes": [
+    {"id": "st-1001", "event_id": "e-monsoon-sessions", "venue_id": "v-lakeside", "day_offset": 3, "time": "19:00", "vip_paise": 249900, "premium_paise": 149900, "standard_paise": 79900},
+    {"id": "st-1002", "event_id": "e-monsoon-sessions", "venue_id": "v-lakeside", "day_offset": 4, "time": "19:00", "vip_paise": 249900, "premium_paise": 149900, "standard_paise": 79900},
+    {"id": "st-2001", "event_id": "e-last-signal", "venue_id": "v-harbour", "day_offset": 1, "time": "18:30", "vip_paise": 52000, "premium_paise": 38000, "standard_paise": 24000},
+    {"id": "st-2002", "event_id": "e-last-signal", "venue_id": "v-harbour", "day_offset": 1, "time": "21:45", "vip_paise": 52000, "premium_paise": 38000, "standard_paise": 24000},
+    {"id": "st-2003", "event_id": "e-last-signal", "venue_id": "v-harbour", "day_offset": 2, "time": "15:15", "vip_paise": 48000, "premium_paise": 34000, "standard_paise": 22000},
+    {"id": "st-3001", "event_id": "e-open-mic", "venue_id": "v-kiln", "day_offset": 2, "time": "20:30", "vip_paise": 89900, "premium_paise": 59900, "standard_paise": 39900},
+    {"id": "st-4001", "event_id": "e-city-derby", "venue_id": "v-deccan", "day_offset": 5, "time": "19:30", "vip_paise": 199900, "premium_paise": 99900, "standard_paise": 49900}
+  ]
+}
