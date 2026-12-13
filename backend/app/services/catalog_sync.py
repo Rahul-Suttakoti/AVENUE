@@ -600,9 +600,12 @@ async def sync_district_catalog(
             added = await bulk_insert_shows(session, to_insert, now)
 
         # Roll any past showtimes forward without colliding with an already-scheduled slot
-        refreshed_shows = (
-            await session.execute(select(Show).where(Show.external_source.is_(None)))
-        ).scalars().all()
+        refreshed_shows = list(existing_shows)
+        new_slugs = [str(item["slug"]) for item in to_insert]
+        for i in range(0, len(new_slugs), 500):
+            refreshed_shows += (
+                await session.execute(select(Show).where(Show.slug.in_(new_slugs[i : i + 500])))
+            ).scalars().all()
         occupied_slots = {
             (
                 s.domain,

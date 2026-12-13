@@ -330,12 +330,20 @@ export function App() {
     refreshOverview().catch(() => {});
     if (showsListed) refreshShows().catch(() => {});
   }, 5000);
+  const refreshOverviewSoon = useThrottled(() => {
+    refreshOverview().catch(() => {});
+  }, 15_000);
   const refreshBookingsSoon = useThrottled(() => {
     refreshBookings().catch(() => {});
   }, 1000);
   const refreshActivitySoon = useThrottled(() => setActivityTick((n) => n + 1), 2000);
 
   const live = useLiveStream((message) => {
+    // Cinemas are imported city by city: don't re-read this city's list for another one.
+    if (message.type === "shows" && message.city && message.city !== scope?.city) {
+      refreshOverviewSoon();
+      return;
+    }
     refreshListsSoon();
     refreshActivitySoon();
     if (message.type === "shows") return;
@@ -364,7 +372,7 @@ export function App() {
       () => {
         if (!document.hidden) refreshListsSoon();
       },
-      live ? 60_000 : 10_000
+      live ? 300_000 : 10_000
     );
     return () => window.clearInterval(id);
   }, [live, refreshListsSoon]);

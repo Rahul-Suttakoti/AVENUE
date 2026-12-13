@@ -198,26 +198,21 @@ async def list_shows(
 
 async def get_overview(session: AsyncSession) -> dict[str, object]:
     """Counts for the Welcome page and city picker, without sending any showtimes."""
-    rows = (
-        await session.execute(
-            select(Show.domain, Show.title, Show.city, Show.venue)
-            .where(
-                or_(Show.external_status.is_(None), Show.external_status != "REMOVED"),
-                Show.starts_at > datetime.now(timezone.utc),
-            )
-            .distinct()
-        )
-    ).all()
-    titles_by_city: dict[str, dict[str, set[str]]] = {}
-    for domain, title, city, _venue in rows:
-        titles_by_city.setdefault(city, {}).setdefault(domain, set()).add(title)
-    cities = {
-        city: {domain: len(titles) for domain, titles in by_domain.items()}
-        for city, by_domain in titles_by_city.items()
-    }
+    on_sale = (
+        or_(Show.external_status.is_(None), Show.external_status != "REMOVED"),
+        Show.starts_at > datetime.now(timezone.utc),
+    )
+    cities: dict[str, dict[str, int]] = {}
+    for city, domain, titles in await session.execute(
+        select(Show.city, Show.domain, func.count(Show.title.distinct()))
+        .where(*on_sale)
+        .group_by(Show.city, Show.domain)
+    ):
+        cities.setdefault(city, {})[domain] = titles
+    experiences = select(Show.domain, Show.title).where(*on_sale).distinct().subquery()
     return {
-        "experiences": len({(domain, title) for domain, title, _city, _venue in rows}),
-        "venues": len({venue for *_rest, venue in rows}),
+        "experiences": await session.scalar(select(func.count()).select_from(experiences)),
+        "venues": await session.scalar(select(func.count(Show.venue.distinct())).where(*on_sale)),
         "cities": cities,
     }
 

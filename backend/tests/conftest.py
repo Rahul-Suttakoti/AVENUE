@@ -20,6 +20,7 @@ from app.main import app  # noqa: E402
 from app.models import User, UserRole  # noqa: E402
 from app.redis_service import get_redis_service  # noqa: E402
 from app.seed import seed_initial_data  # noqa: E402
+from app.services import cinema_sync  # noqa: E402
 
 
 def make_auth_headers(username: str, role: str = UserRole.CUSTOMER.value) -> dict[str, str]:
@@ -40,6 +41,7 @@ async def test_env(tmp_path: Path):
     os.environ["RUN_EMBEDDED_SWEEPER"] = "false"
     os.environ["LIVE_DISTRICT_WEB_SYNC"] = "false"
     get_settings.cache_clear()
+    cinema_sync._reads = None  # remembered from the previous test's database
 
     engine = await reset_engine_for_tests(db_url)
     async with engine.begin() as conn:

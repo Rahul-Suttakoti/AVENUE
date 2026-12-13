@@ -7,7 +7,8 @@ const SILENCE_LIMIT_MS = 40_000; // the server sends something at least every 15
 /** What changed on the server. The page then re-reads the normal endpoints. */
 export type LiveMessage =
   | { type: "seats"; show_id: number }
-  | { type: "shows" }
+  /** `city` is set when only that city's listings changed. */
+  | { type: "shows"; city?: string }
   | { type: "resync" };
 
 /** Keep one live connection open and report whether it is up. */

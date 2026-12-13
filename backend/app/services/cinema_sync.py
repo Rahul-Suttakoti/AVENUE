@@ -15,6 +15,7 @@ import json
 import logging
 import re
 import shutil
+import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -37,6 +38,7 @@ logger = logging.getLogger(__name__)
 SOURCE = "district-cinemas"
 ACTIVE = "ACTIVE"
 REMOVED = "REMOVED"
+PLACEHOLDER_REFRESH_SECONDS = 900.0
 IST = timezone(timedelta(hours=5, minutes=30))
 BASE_URL = "https://www.district.in"
 CITY_SLUGS = {
@@ -273,15 +275,21 @@ async def apply_city_sessions(
         known = {show.external_id: (show, info) for show, info in rows}
         booked = set((await session.execute(_booked_show_ids())).scalars().all())
         # A cinema listed under two neighbouring cities stays with the first one.
-        elsewhere = set(
-            (
-                await session.execute(
-                    select(Show.external_id).where(
-                        Show.external_source == SOURCE, Show.city != city
+        elsewhere: set[str | None] = set()
+        listed = {s.external_id for sessions in found.values() for s in sessions}
+        unknown = sorted(listed - known.keys())
+        for i in range(0, len(unknown), 500):
+            elsewhere.update(
+                (
+                    await session.execute(
+                        select(Show.external_id).where(
+                            Show.external_source == SOURCE,
+                            Show.city != city,
+                            Show.external_id.in_(unknown[i : i + 500]),
+                        )
                     )
-                )
-            ).scalars().all()
-        )
+                ).scalars()
+            )
         seen: set[str] = set()
         new: list[tuple[Show, CinemaSession]] = []
 
@@ -362,7 +370,7 @@ async def apply_city_sessions(
             .execution_options(synchronize_session=False)
         )
     if added or updated or withdrawn:
-        publish("shows")
+        publish("shows", city=city)
     return {"added": added, "updated": updated, "withdrawn": withdrawn}
 
 
@@ -426,7 +434,7 @@ async def refresh_placeholder_visibility(session: AsyncSession, city: str) -> in
                         .values(external_status=status)
                         .execution_options(synchronize_session=False)
                     )
-        publish("shows")
+        publish("shows", city=city)
     return len(hide) + len(restore)
 
 
@@ -481,8 +489,15 @@ async def unopened_stats(session: AsyncSession, show_ids: Any) -> dict[int, tupl
     return {show_id: (price, total) for show_id, price, total in rows.all()}
 
 
+# Loaded from the database once, then kept up to date here: only this process reads cities.
+_reads: dict[str, datetime] | None = None
+
+
 async def _last_reads(session: AsyncSession) -> dict[str, datetime]:
     """City -> when it was last read. Stored, so a restart does not read everything again."""
+    global _reads
+    if _reads is not None:
+        return _reads
     synced = await session.execute(
         select(Show.city, func.max(Show.external_synced_at))
         .where(Show.external_source == SOURCE, Show.external_synced_at.is_not(None))
@@ -491,12 +506,16 @@ async def _last_reads(session: AsyncSession) -> dict[str, datetime]:
     last = {city: _utc(at) for city, at in synced.all()}
     for city, at in (await session.execute(select(CityRead.city, CityRead.read_at))).all():
         last[city] = max(_utc(at), last.get(city, _utc(at)))
+    _reads = last
     return last
 
 
 async def _note_city_read(session: AsyncSession, city: str) -> None:
+    now = datetime.now(timezone.utc)
     async with write_transaction(session):
-        await session.merge(CityRead(city=city, read_at=datetime.now(timezone.utc)))
+        await session.merge(CityRead(city=city, read_at=now))
+    if _reads is not None:
+        _reads[city] = now
 
 
 def _needs_fetch(last: datetime | None, city: str, now: datetime) -> bool:
@@ -588,18 +607,23 @@ async def sync_due_cities(*, others: bool) -> int:
 
 async def run_cinema_sync_loop(stop_event: asyncio.Event) -> None:
     """Read one city at a time, one page at a time, whenever a city is due."""
+    placeholders_due = 0.0
     while not stop_event.is_set():
         city = None
         try:
             city = await _reader.read_next()
         except Exception:
             logger.exception("Cinema sync step failed; will retry")
-        for name in configured_cities():
-            try:
-                async with get_session_factory()() as session:
-                    await refresh_placeholder_visibility(session, name)
-            except Exception:
-                logger.exception("Could not refresh placeholder showtimes for %s", name)
+        # Each city is also refreshed right after it is read. This catches the date changing
+        # and newly added placeholders, so it doesn't need to run on every step.
+        if time.monotonic() >= placeholders_due:
+            placeholders_due = time.monotonic() + PLACEHOLDER_REFRESH_SECONDS
+            for name in configured_cities():
+                try:
+                    async with get_session_factory()() as session:
+                        await refresh_placeholder_visibility(session, name)
+                except Exception:
+                    logger.exception("Could not refresh placeholder showtimes for %s", name)
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=5 if city else 60)
         except asyncio.TimeoutError:
