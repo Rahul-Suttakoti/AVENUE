@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import ssl
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
+from uuid import uuid4
 
-from sqlalchemy import event
+import certifi
+from sqlalchemy import URL, event, make_url
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -44,18 +47,45 @@ def is_sqlite_url(url: str) -> bool:
     return url.startswith("sqlite")
 
 
+# libpq settings that hosts add to connection strings and asyncpg does not accept.
+_LIBPQ_ONLY = ("channel_binding", "options", "gssencmode", "application_name", "connect_timeout")
+
+
+def engine_target(database_url: str) -> tuple[URL, dict[str, Any]]:
+    """Split a connection string, as a host hands it out, into a URL and asyncpg arguments."""
+    url = make_url(database_url)
+    if url.drivername != "postgresql+asyncpg":
+        return url, {}
+
+    connect_args: dict[str, Any] = {}
+    sslmode = url.query.get("sslmode")
+    if sslmode in ("require", "verify-ca", "verify-full"):
+        connect_args["ssl"] = ssl.create_default_context(cafile=certifi.where())
+    elif sslmode:
+        connect_args["ssl"] = sslmode
+    if "-pooler." in (url.host or ""):
+        # Neon's PgBouncer gives each transaction any server connection, so a prepared
+        # statement can't be reused later and its name must not clash with another client's.
+        connect_args["statement_cache_size"] = 0
+        connect_args["prepared_statement_cache_size"] = 0
+        connect_args["prepared_statement_name_func"] = lambda: f"__asyncpg_{uuid4()}__"
+    return url.difference_update_query(("sslmode", *_LIBPQ_ONLY)), connect_args
+
+
 def get_engine(database_url: str | None = None) -> AsyncEngine:
     """Create or return the singleton AsyncEngine."""
     global _engine
     if _engine is not None and database_url is None:
         return _engine
 
-    url = database_url or get_settings().database_url
-    sqlite = is_sqlite_url(url)
+    configured = database_url or get_settings().database_url
+    sqlite = is_sqlite_url(configured)
+    url, connect_args = engine_target(configured)
 
     engine_kwargs: dict = {
         "echo": get_settings().db_echo,
         "future": True,
+        "connect_args": connect_args,
     }
     if sqlite:
         engine_kwargs["connect_args"] = {"timeout": 30, "check_same_thread": False}

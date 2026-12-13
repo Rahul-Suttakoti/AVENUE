@@ -230,11 +230,12 @@ docker compose up --build
 
 ## Deploying publicly (Render)
 
-`render.yaml` and the root `Dockerfile` deploy AVENUE as one web service (API + website) plus a
-Postgres database on Render's free tier.
+`render.yaml` and the root `Dockerfile` deploy AVENUE as one web service (API + website) on
+Render's free tier. The Postgres database lives on [Neon](https://neon.com), whose free plan does
+not expire.
 
 1. Push this repository to GitHub (private or public).
-2. In Render: **New → Blueprint**, pick the repository, and enter an `ADMIN_PASSWORD` when asked.
+2. In Render: **New → Blueprint**, pick the repository, and enter `DATABASE_URL` (see below) and an `ADMIN_PASSWORD` when asked.
 3. Render builds the image, runs `alembic upgrade head`, and serves the site at `https://avenue-XXXX.onrender.com`.
 
 Production mode (`ENVIRONMENT=production`) is stricter than local development:
@@ -245,7 +246,29 @@ Production mode (`ENVIRONMENT=production`) is stricter than local development:
 - Password reset codes are no longer shown in the API response (there is no email sending yet, so resets need an admin).
 - The sign-in form hides "Continue with Google" until both Google keys are set, and "Forgot password?" until codes can be sent (`GET /api/auth/options`).
 
-Free-tier notes: the web service sleeps after 15 minutes idle (first visit takes ~1 minute), and the free database expires after 30 days unless upgraded. Payments use the mock gateway.
+Free-tier notes: the web service sleeps after 15 minutes idle (first visit takes ~1 minute). Payments use the mock gateway.
+
+### Database on Neon
+
+1. Create a Neon project in the region closest to the Render service (Render's default is Oregon,
+   so **AWS US West 2 (Oregon)**). Every query crosses that distance, so a far region is slow.
+2. Click **Connect** and copy the connection string.
+3. In Render: service -> **Environment** -> `DATABASE_URL`, paste it unchanged and save. The site
+   redeploys and creates its tables on start. Pooled (`-pooler`) and direct addresses both work.
+
+A new database starts with only the admin account, and the District sync refills the shows. To keep
+existing accounts and bookings, copy them **before** step 3, while nobody is booking. Either use
+**Import Data Assistant** on Neon's Projects page with Render's *External Database URL* (it copies
+into a branch called `import`; take the connection string of that branch), or run, with
+PostgreSQL tools at least as new as the database and Neon's direct address:
+
+```powershell
+pg_dump --format=custom --no-owner --no-acl --file avenue.dump --dbname "<Render External Database URL>"
+pg_restore --no-owner --no-acl --clean --if-exists --dbname "<Neon connection string>" avenue.dump
+```
+
+Neon's free plan pauses the database until the next month after 5 GB of traffic or 100 compute
+hours. The hourly timer should fit in that. Keeping the site awake around the clock would not.
 
 ### Daily District sync
 
@@ -270,8 +293,6 @@ header `X-Sync-Cron-Token`) is off when `SYNC_CRON_TOKEN` is not set.
 
 Limits to know about:
 
-- Render's free Postgres database expires 30 days after it is created. Upgrade it, or create a new
-  one, before then: bookings and accounts are lost with it.
 - GitHub turns scheduled workflows off after 60 days without activity in the repository. Any push,
   or **Enable workflow** on the Actions page, turns them back on.
 - Scheduled workflows run only from the repository's default branch (`main`).

@@ -1,5 +1,6 @@
-# Render Blueprint: one web service (API + website) and a Postgres database.
-# Deploy: Render dashboard -> New -> Blueprint -> pick this repo. You'll be asked for ADMIN_PASSWORD.
+# Render Blueprint: one web service (API + website). The Postgres database lives on Neon.
+# Deploy: Render dashboard -> New -> Blueprint -> pick this repo. You'll be asked for DATABASE_URL
+# (Neon's connection string, pasted as it is) and ADMIN_PASSWORD.
 services:
   - type: web
     name: avenue
@@ -10,10 +11,9 @@ services:
     envVars:
       - key: ENVIRONMENT
         value: production
+      # Set in the dashboard, so a Blueprint sync never puts an old database back.
       - key: DATABASE_URL
-        fromDatabase:
-          name: avenue-db
-          property: connectionString
+        sync: false
       - key: JWT_SECRET_KEY
         generateValue: true
       - key: WEBHOOK_SECRET
@@ -38,8 +38,3 @@ services:
       # Copy this generated value into the GitHub secret SYNC_CRON_TOKEN (see README).
       - key: SYNC_CRON_TOKEN
         generateValue: true
-
-databases:
-  - name: avenue-db
-    plan: free
-    databaseName: seat_booking

@@ -107,8 +107,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _harden_for_production(self) -> "Settings":
-        # Hosting providers (Render, Heroku, Railway) hand out postgres:// URLs; use asyncpg.
-        url = self.database_url
+        # Hosting providers (Render, Neon, Heroku) hand out postgres:// URLs; use asyncpg.
+        # Neon's copy button can also give the whole command: psql 'postgresql://...'
+        url = self.database_url.strip().removeprefix("psql ").strip(" '\"")
+        self.database_url = url
         for prefix in ("postgres://", "postgresql://"):
             if url.startswith(prefix):
                 self.database_url = "postgresql+asyncpg://" + url[len(prefix):]
