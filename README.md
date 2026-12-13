@@ -17,14 +17,25 @@ It is a high-concurrency seat reservation system engineered to prevent double-bo
 
 ```mermaid
 flowchart LR
-    UI["Light-Mode React UI"] -->|Browse Seat Map| API["FastAPI (Async Python)"]
+    UI["AVENUE React UI"] -->|Browse / Hold / Pay| API["FastAPI (Async Python)"]
+    API -->|SSE Live Updates /api/stream| UI
     API -->|1. Read Cache / Rate Limit / Queue| Redis["Redis (Support Only)"]
     Redis -.->|Cache Miss / Invalidate| API
     API -->|2. Atomic Claim / FOR UPDATE / Unique Index| PG["PostgreSQL (Source of Truth)"]
     Sweeper["Hold-Expiry Sweeper Worker"] -->|Release Expired Holds| PG
     Sweeper -->|Invalidate Stale Map| Redis
+    Sync["District Catalog, Cinema & Poster Sync"] -->|Upsert Shows, Cinemas & Posters| PG
     Gateway["Mock Payment Gateway"] -->|Duplicate / Out-of-Order Webhooks| API
 ```
+
+### Live Experience & Discovery
+
+- **Real-Time Seat & Catalog Updates (`GET /api/stream`)**: An in-process Server-Sent Events stream (`backend/app/services/live.py`, `frontend/src/live.tsx`) notifies connected browsers immediately when seats are held, released, booked, or when show listings change—without exposing personal data—paired with fallback polling and slow-reader `resync`.
+- **District Catalog, Cinemas & Posters**:
+  - `backend/app/services/catalog_sync.py` keeps events and shows synchronized across `MOVIES`, `CONCERTS`, `SPORTS`, and `COMEDY` with failure backoff.
+  - `backend/app/services/cinema_sync.py` reads real cinemas and showtimes for the 12 primary cities (`CITY_SLUGS`) plus all Indian cities in `backend/app/data/district_cities.json`, storing capacity/pricing in `cinema_showtimes` and materializing seat rows lazily on first open.
+  - `backend/app/services/posters.py` persists show artwork URLs in the `poster_art` database table on top of the starter catalog in `backend/app/data/district_posters.json`.
+- **Redesigned Frontend (`frontend/src/`)**: City welcome and A–Z city discovery (`WelcomePage`, `CityLanding`), domain and carousel browsing (`DiscoveryHub`, `DomainLanding`, `ShowPoster`, `ScrollStrip`), interactive theatre & stadium seat maps with seat-view preview (`SeatMap`, `StadiumBowlMap`, `SeatViewPreview`), Google OAuth / account flows (`AuthPage`, `AuthModal`), `MyTicketsPage` with cancellation deductions, `AdminConsole`, and `AuditCenter`.
 
 ---
 
@@ -127,8 +138,8 @@ AVENUE uses **HS256 JWT Bearer Authentication** (`POST /api/auth/login`, `POST /
 ## Verification & Observed Results
 
 ### Test Suite (`pytest -v backend/tests`)
-Verified locally (`Python 3.11.9`, SQLite async WAL fallback mode):
-- **11/11 tests passed (`17.85s`)**:
+Verified both locally (`Python 3.11.9`, SQLite async WAL fallback mode: **52/52 tests passed in 406.54s**) and in **GitHub Actions CI** (`.github/workflows/ci.yml` against **PostgreSQL 16 + Redis 7**, with `alembic upgrade head` and `npm run build` both passing):
+- **Core Concurrency, State Machine & Auth/RBAC (`test_auth_rbac.py`, `test_concurrency.py`, `test_failures.py`, `test_state_machine.py`)**:
   - `test_jwt_login_register_and_unauthenticated_rejection`: Validates `401` on missing/invalid JWTs and `CUSTOMER`-only self-registration.
   - `test_rbac_separation_of_duties_and_audit_access`: Enforces `403` across `CUSTOMER`, `AUDITOR`, and `ADMIN` boundaries, cross-user ownership checks, and separate `/api/audit/logs` access.
   - `test_1000_simultaneous_requests_same_seat_exactly_one_wins`: 1,000 concurrent JWT-authenticated requests to the same seat -> **1** `201 Created`, **999** `409 Conflict`, **0** errors, **1** DB row.
@@ -136,7 +147,11 @@ Verified locally (`Python 3.11.9`, SQLite async WAL fallback mode):
   - `test_mid_transaction_crash_leaves_no_half_booked_state`: Simulated crash mid-transaction -> complete rollback, **0** orphaned records.
   - `test_duplicate_and_out_of_order_payment_webhooks`: 3x duplicate `payment.succeeded` + out-of-order `payment.failed` -> confirmed once, stale event ignored.
   - `test_database_unique_constraint_blocks_buggy_double_booking`: Direct ORM bypass attempt rejected by partial unique index (`IntegrityError`).
-  - INR pricing (`₹4,500` VIP), idempotency-key replay, inline + sweeper hold expiry, Redis cache hit/invalidation, and virtual waiting room queuing all verified.
+  - INR pricing (`₹4,500` VIP), idempotency-key replay, inline + sweeper hold expiry, ticket cancellation terms, Redis cache hit/invalidation, and virtual waiting room queuing all verified.
+- **District Sync, Live Updates, Partner Listings & Hardening (`test_cinema_sync.py`, `test_district_live_sync.py`, `test_live_updates.py`, `test_listings_sync.py`, `test_production_hardening.py`, `test_sync_jobs.py`)**:
+  - Real cinema parsing, lazy seat generation on first open, placeholder showtime hiding/restoration, and daily all-city scheduling.
+  - Live District event updates sparing held/paid seats, domain categorization, failure backoff, and DB-backed poster persistence across restarts.
+  - Privacy-preserving SSE updates (`GET /api/stream`), slow-reader `resync`, started-show cutoff, partner pull/push/HMAC webhook sync, internal cron token gating, and production-mode secret/OAuth/rate-limit checks.
 
 ### Load Benchmark (`python loadtests/run_benchmark.py`)
 Executed locally against the FastAPI ASGI app in SQLite async fallback mode (`2,000` booking attempts at concurrency `100` across Show 1's 56 available seats):
@@ -183,17 +198,21 @@ older local SQLite databases get the new columns automatically at startup.
 ```bash
 docker compose up --build
 ```
-- **Light-Mode Web UI**: `http://localhost:3000`
+- **AVENUE Web UI**: `http://localhost:3000`
 - **FastAPI Docs (Swagger)**: `http://localhost:8000/docs`
 - **Prometheus Metrics**: `http://localhost:8000/metrics` & `http://localhost:9090`
 - **Grafana**: `http://localhost:3001` (`admin` / `admin`)
 
 ### Option 2: Zero-Docker Local Development (Python + Node)
-1. **Start Backend API**:
+1. **Install Python dependencies** (`requirements-dev.txt` includes `pytest` and `locust`):
+   ```bash
+   pip install -r requirements-dev.txt
+   ```
+2. **Start Backend API**:
    ```bash
    .venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --port 8000
    ```
-2. **Start Light-Mode Frontend**:
+3. **Start Frontend**:
    ```bash
    cd frontend
    npm install
@@ -201,7 +220,7 @@ docker compose up --build
    ```
    Open `http://localhost:5173`.
 
-3. **Run Tests & Benchmarks**:
+4. **Run Tests & Benchmarks**:
    ```bash
    set PYTHONPATH=backend
    .venv\Scripts\pytest.exe -v backend/tests
@@ -214,7 +233,7 @@ docker compose up --build
 `render.yaml` and the root `Dockerfile` deploy AVENUE as one web service (API + website) plus a
 Postgres database on Render's free tier.
 
-1. Push this folder to a private GitHub repository.
+1. Push this repository to GitHub (private or public).
 2. In Render: **New → Blueprint**, pick the repository, and enter an `ADMIN_PASSWORD` when asked.
 3. Render builds the image, runs `alembic upgrade head`, and serves the site at `https://avenue-XXXX.onrender.com`.
 
@@ -254,7 +273,8 @@ Limits to know about:
   one, before then: bookings and accounts are lost with it.
 - GitHub turns scheduled workflows off after 60 days without activity in the repository. Any push,
   or **Enable workflow** on the Actions page, turns them back on.
-- Scheduled workflows run only from the default branch, so merge this branch into `main`.
+- Scheduled workflows run only from the repository's default branch (`main`).
+- GitHub Actions CI (`.github/workflows/ci.yml`) uses `actions/checkout@v6` (compatible with both SHA-1 and SHA-256 Git repositories) and installs `requirements-dev.txt` to run migrations and tests against PostgreSQL 16 + Redis 7.
 - District publishes showtimes for the current day plus some advance bookings, so later days cannot
   be synced ahead of time.
 - Listings and posters belong to District and the film studios. Get permission before going public.
