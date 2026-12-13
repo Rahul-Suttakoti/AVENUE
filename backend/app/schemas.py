@@ -53,6 +53,13 @@ class TokenResponse(BaseModel):
     user: UserOut
 
 
+class AuthOptionsOut(BaseModel):
+    """Optional sign-in features that work with the current settings."""
+
+    google: bool
+    password_reset: bool
+
+
 class OAuthStartOut(BaseModel):
     """OAuth start payload with CSRF state and mode."""
 

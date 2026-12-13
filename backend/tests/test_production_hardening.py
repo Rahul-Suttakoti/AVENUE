@@ -60,6 +60,25 @@ async def test_local_oauth_consent_disabled_in_production(prod_client):
 
 
 @pytest.mark.asyncio
+async def test_sign_in_options_all_shown_in_development(client):
+    res = await client.get("/api/auth/options")
+    assert res.json() == {"google": True, "password_reset": True}
+
+
+@pytest.mark.asyncio
+async def test_sign_in_options_hide_unconfigured_features_in_production(prod_client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "google_client_id", None)
+    monkeypatch.setattr(get_settings(), "google_client_secret", None)
+    res = await prod_client.get("/api/auth/options")
+    assert res.json() == {"google": False, "password_reset": False}
+
+    monkeypatch.setattr(get_settings(), "google_client_id", "id")
+    assert (await prod_client.get("/api/auth/options")).json()["google"] is False
+    monkeypatch.setattr(get_settings(), "google_client_secret", "secret")
+    assert (await prod_client.get("/api/auth/options")).json()["google"] is True
+
+
+@pytest.mark.asyncio
 async def test_oauth_callback_cannot_impersonate_in_production(prod_client):
     from app.api.auth import _create_oauth_state
 

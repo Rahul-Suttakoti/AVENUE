@@ -19,6 +19,7 @@ from app.config import get_settings
 from app.database import get_db, write_transaction
 from app.models import PasswordResetToken, User, UserRole
 from app.schemas import (
+    AuthOptionsOut,
     ForgotPasswordOut,
     ForgotPasswordRequest,
     LoginRequest,
@@ -159,6 +160,18 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)) ->
         access_token=token,
         expires_in_seconds=expires_in,
         user=user_out,
+    )
+
+
+@router.get("/options", response_model=AuthOptionsOut)
+async def auth_options() -> AuthOptionsOut:
+    """Tell the sign-in form which optional features to show."""
+    settings = get_settings()
+    return AuthOptionsOut(
+        google=settings.is_development
+        or bool(settings.google_client_id and settings.google_client_secret),
+        # Codes are only shown in development. Change this once the app can send email.
+        password_reset=settings.is_development,
     )
 
 

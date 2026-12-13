@@ -16,6 +16,9 @@ interface AuthModalProps {
 
 type ModalMode = "login" | "register" | "forgot" | "oauth_consent";
 
+// Hidden until the server says they work; kept so reopening the form doesn't make them flicker.
+let knownOptions = { google: false, password_reset: false };
+
 function GoogleIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
@@ -48,6 +51,8 @@ export function AuthModal({
   // a saved login for the site, but never fills a read-only input.
   const [unlocked, setUnlocked] = useState(false);
 
+  const [options, setOptions] = useState(knownOptions);
+
   // Password reset state
   const [resetCode, setResetCode] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -68,6 +73,21 @@ export function AuthModal({
   // The popup stays mounted while closed, so it must not reopen with old values in it.
   useEffect(() => {
     if (!open) clearFields();
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    api
+      .getAuthOptions()
+      .then((res) => {
+        knownOptions = res;
+        if (active) setOptions(res);
+      })
+      .catch(() => {}); // Username and password still work without them.
+    return () => {
+      active = false;
+    };
   }, [open]);
 
   if (!open && !isPage) return null;
@@ -222,18 +242,22 @@ export function AuthModal({
               </button>
             </div>
 
-            <div className="oauth-stack">
-              <button
-                type="button"
-                className="oauth-btn"
-                disabled={submitting}
-                onClick={handleStartOAuth}
-              >
-                <GoogleIcon /> Continue with Google
-              </button>
-            </div>
+            {options.google && (
+              <>
+                <div className="oauth-stack">
+                  <button
+                    type="button"
+                    className="oauth-btn"
+                    disabled={submitting}
+                    onClick={handleStartOAuth}
+                  >
+                    <GoogleIcon /> Continue with Google
+                  </button>
+                </div>
 
-            <div className="auth-divider">or continue with username</div>
+                <div className="auth-divider">or continue with username</div>
+              </>
+            )}
 
             <form
               key={mode}
@@ -283,7 +307,7 @@ export function AuthModal({
                   <label htmlFor={signingUp ? "signup-password" : "password"} style={{ marginBottom: 0 }}>
                     Password
                   </label>
-                  {mode === "login" && (
+                  {mode === "login" && options.password_reset && (
                     <button
                       type="button"
                       className="link-btn"

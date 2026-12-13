@@ -89,6 +89,9 @@ export const api = {
 
   logout: () => request<{ status: string }>("/api/auth/logout", { method: "POST" }),
 
+  getAuthOptions: () =>
+    request<{ google: boolean; password_reset: boolean }>("/api/auth/options"),
+
   oauthStart: (provider: "google") =>
     request<{
       provider: "google";

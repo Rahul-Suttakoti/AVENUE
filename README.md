@@ -243,6 +243,7 @@ Production mode (`ENVIRONMENT=production`) is stricter than local development:
 - Demo accounts (`rahul`, `priya`, `ananya`, `admin` with their well-known passwords) are not created; only `ADMIN_USERNAME`/`ADMIN_PASSWORD`.
 - The local "Continue with Google" consent screen is off. Set `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` and `OAUTH_REDIRECT_BASE_URL` to enable real Google sign-in. GitHub sign-in has been removed.
 - Password reset codes are no longer shown in the API response (there is no email sending yet, so resets need an admin).
+- The sign-in form hides "Continue with Google" until both Google keys are set, and "Forgot password?" until codes can be sent (`GET /api/auth/options`).
 
 Free-tier notes: the web service sleeps after 15 minutes idle (first visit takes ~1 minute), and the free database expires after 30 days unless upgraded. Payments use the mock gateway.
 
