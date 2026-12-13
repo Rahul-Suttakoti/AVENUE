@@ -222,9 +222,41 @@ Production mode (`ENVIRONMENT=production`) is stricter than local development:
 
 - The app refuses to start with the default `JWT_SECRET_KEY`, `WEBHOOK_SECRET` or `LISTINGS_WEBHOOK_SECRET` (Render generates random ones).
 - Demo accounts (`rahul`, `priya`, `ananya`, `admin` with their well-known passwords) are not created; only `ADMIN_USERNAME`/`ADMIN_PASSWORD`.
-- The local "Continue with Google/GitHub" consent screen is off. Set `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` (or the GitHub pair) and `OAUTH_REDIRECT_BASE_URL` to enable real sign-in.
+- The local "Continue with Google" consent screen is off. Set `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` and `OAUTH_REDIRECT_BASE_URL` to enable real Google sign-in. GitHub sign-in has been removed.
 - Password reset codes are no longer shown in the API response (there is no email sending yet, so resets need an admin).
 
 Free-tier notes: the web service sleeps after 15 minutes idle (first visit takes ~1 minute), and the free database expires after 30 days unless upgraded. Payments use the mock gateway.
+
+### Daily District sync
+
+While the site is awake it keeps itself in step with District: events every 15 minutes, cinemas
+in the 12 main cities every 4 hours, every other city once a day (or when someone opens one whose
+data is over 6 hours old), and posters hourly. The free web service sleeps when nobody visits, so
+`.github/workflows/district-sync.yml` wakes it and starts whatever is due: events hourly, cinemas
+every 4 hours, everything at 05:30 IST. A pass that the site falls asleep in continues at the next
+call, because the time each city was last read is stored in the database.
+
+After the first deploy, add two secrets in GitHub under **Settings -> Secrets and variables ->
+Actions -> New repository secret**:
+
+| Secret | Value |
+| --- | --- |
+| `SITE_URL` | The site address, e.g. `https://avenue-XXXX.onrender.com` |
+| `SYNC_CRON_TOKEN` | Copy it from Render: service -> **Environment** -> `SYNC_CRON_TOKEN` |
+
+Then run **Actions -> District sync -> Run workflow** once to check it. Without the secrets the
+workflow only prints a warning. The endpoint (`POST /api/internal/sync/run?job=events|cinemas|posters|all`,
+header `X-Sync-Cron-Token`) is off when `SYNC_CRON_TOKEN` is not set.
+
+Limits to know about:
+
+- Render's free Postgres database expires 30 days after it is created. Upgrade it, or create a new
+  one, before then: bookings and accounts are lost with it.
+- GitHub turns scheduled workflows off after 60 days without activity in the repository. Any push,
+  or **Enable workflow** on the Actions page, turns them back on.
+- Scheduled workflows run only from the default branch, so merge this branch into `main`.
+- District publishes showtimes for the current day plus some advance bookings, so later days cannot
+  be synced ahead of time.
+- Listings and posters belong to District and the film studios. Get permission before going public.
 
 Install dependencies with `pip install -r requirements.txt` (server) or `requirements-dev.txt` (tests, load tests).

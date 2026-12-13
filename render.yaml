@@ -26,6 +26,18 @@ services:
         sync: false
       - key: RUN_EMBEDDED_SWEEPER
         value: "true"
+      # District sync: events, real cinemas (12 main cities every 4 h, all others daily), posters.
+      - key: LIVE_DISTRICT_WEB_SYNC
+        value: "true"
+      - key: CATALOG_SYNC_INTERVAL_SECONDS
+        value: "900"
+      - key: CINEMA_SYNC_INTERVAL_HOURS
+        value: "4"
+      - key: CINEMA_SYNC_ALL_CITIES
+        value: "true"
+      # Copy this generated value into the GitHub secret SYNC_CRON_TOKEN (see README).
+      - key: SYNC_CRON_TOKEN
+        generateValue: true
 
 databases:
   - name: avenue-db

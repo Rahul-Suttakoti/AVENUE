@@ -6,7 +6,7 @@ import json
 import time
 from datetime import datetime, timezone
 
-from sqlalchemy import and_, select, update
+from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -45,6 +45,7 @@ from app.schemas import (
     ShowSummaryOut,
 )
 from app.services.cancellation_service import build_preview_out, evaluate_cancellation
+from app.services.cinema_sync import ensure_seats, unopened_stats
 
 
 def _normalize_seat_status(
@@ -103,28 +104,33 @@ async def list_shows(
     domain: str | None = None,
     city: str | None = None,
     include_past: bool = False,
+    ids: list[int] | None = None,
 ) -> list[ShowSummaryOut]:
-    """List up-to-date shows using a single SQL aggregation query over seats."""
-    from datetime import timedelta
-    from sqlalchemy import case, func, or_
+    """List shows still open for booking, using a single SQL aggregation query over seats.
+
+    `ids` returns exactly those shows instead, started or withdrawn ones included, so tickets
+    and admin screens can always name them.
+    """
 
     now = datetime.now(timezone.utc)
-    stmt = select(Show).where(
-        or_(Show.external_status.is_(None), Show.external_status != "REMOVED")
-    )
-    if domain:
-        stmt = stmt.where(Show.domain == domain.upper())
-    if city:
-        stmt = stmt.where(Show.city == city)
-    if not include_past:
-        stmt = stmt.where(Show.starts_at >= now - timedelta(hours=2))
+    if ids is not None:
+        conditions = [Show.id.in_(ids)]
+    else:
+        conditions = [or_(Show.external_status.is_(None), Show.external_status != "REMOVED")]
+        if domain:
+            conditions.append(Show.domain == domain.upper())
+        if city:
+            conditions.append(Show.city == city)
+        if not include_past:
+            conditions.append(Show.starts_at > now)
 
-    stmt = stmt.order_by(Show.starts_at.asc())
-    shows = (await session.execute(stmt)).scalars().all()
+    shows = (
+        await session.execute(select(Show).where(*conditions).order_by(Show.starts_at.asc()))
+    ).scalars().all()
     if not shows:
         return []
 
-    show_ids = [s.id for s in shows]
+    show_ids = select(Show.id).where(*conditions)
     avail_cond = or_(
         Seat.status == SeatStatus.AVAILABLE.value,
         and_(Seat.status == SeatStatus.HELD.value, Seat.held_until <= now),
@@ -158,6 +164,10 @@ async def list_shows(
         for row in agg_rows
     }
 
+    # Imported cinema showtimes have no seat rows until someone opens them.
+    for show_id, (price, total) in (await unopened_stats(session, show_ids)).items():
+        stats_by_show.setdefault(show_id, (price, total, 0, 0, total))
+
     summaries: list[ShowSummaryOut] = []
     for show in shows:
         min_p, avail, held, booked, total = stats_by_show.get(show.id, (0, 0, 0, 0, 0))
@@ -186,6 +196,32 @@ async def list_shows(
     return summaries
 
 
+async def get_overview(session: AsyncSession) -> dict[str, object]:
+    """Counts for the Welcome page and city picker, without sending any showtimes."""
+    rows = (
+        await session.execute(
+            select(Show.domain, Show.title, Show.city, Show.venue)
+            .where(
+                or_(Show.external_status.is_(None), Show.external_status != "REMOVED"),
+                Show.starts_at > datetime.now(timezone.utc),
+            )
+            .distinct()
+        )
+    ).all()
+    titles_by_city: dict[str, dict[str, set[str]]] = {}
+    for domain, title, city, _venue in rows:
+        titles_by_city.setdefault(city, {}).setdefault(domain, set()).add(title)
+    cities = {
+        city: {domain: len(titles) for domain, titles in by_domain.items()}
+        for city, by_domain in titles_by_city.items()
+    }
+    return {
+        "experiences": len({(domain, title) for domain, title, _city, _venue in rows}),
+        "venues": len({venue for *_rest, venue in rows}),
+        "cities": cities,
+    }
+
+
 async def get_seat_map(
     session: AsyncSession,
     show_id: int,
@@ -212,6 +248,8 @@ async def get_seat_map(
                 data["cache_status"] = "HIT"
                 return SeatMapResponse.model_validate(data)
 
+    await ensure_seats(session, show_id)
+    version = cache.seat_map_version(show_id)
     show = (await session.execute(select(Show).where(Show.id == show_id))).scalar_one_or_none()
     if show is None:
         raise SeatNotFoundError(f"Show {show_id} not found.")
@@ -252,7 +290,7 @@ async def get_seat_map(
     )
 
     ttl = get_settings().seat_map_cache_ttl_seconds
-    await cache.set_seat_map(show_id, response.model_dump_json(), ttl_seconds=ttl)
+    await cache.set_seat_map(show_id, response.model_dump_json(), ttl_seconds=ttl, version=version)
     return response
 
 
@@ -313,7 +351,7 @@ async def hold_seats(
     start = time.perf_counter()
 
     show_row = (
-        await session.execute(select(Show.id, Show.external_status).where(Show.id == show_id))
+        await session.execute(select(Show.id, Show.external_status, Show.starts_at).where(Show.id == show_id))
     ).one_or_none()
     if show_row is None:
         raise SeatNotFoundError(f"Show {show_id} not found.")
@@ -321,6 +359,13 @@ async def hold_seats(
         raise SeatBookingError(
             "This show was withdrawn by its listing partner and is no longer on sale.",
             status_code=410,
+        )
+    starts_at = show_row.starts_at
+    if starts_at.tzinfo is None:
+        starts_at = starts_at.replace(tzinfo=timezone.utc)
+    if starts_at <= datetime.now(timezone.utc):
+        raise SeatBookingError(
+            "This show has already started, so it can no longer be booked.", status_code=410
         )
 
     try:

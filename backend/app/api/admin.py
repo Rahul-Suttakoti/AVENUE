@@ -27,6 +27,7 @@ from app.schemas import BookingOut, CreateShowRequest, ShowSummaryOut, UserOut
 from app.seed import create_show_with_seats
 from app.services.booking_service import get_user_bookings, list_shows
 from app.services.catalog_sync import sync_district_catalog
+from app.services.live import publish
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -78,7 +79,8 @@ async def publish_show(
             )
         )
 
-    for item in await list_shows(db, include_past=True):
+    publish("shows")
+    for item in await list_shows(db, ids=[show_id]):
         if item.id == show_id:
             return item
     raise HTTPException(status_code=500, detail="Created show could not be loaded.")

@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Flame, MapPin, Moon, CalendarDays, Wallet } from "lucide-react";
 import { formatINR } from "../api";
 import type { ShowSummary } from "../types";
+import { ShowPoster } from "./ShowPoster";
 
 interface DiscoveryHubProps {
-  shows: ShowSummary[]; // already scoped to the active city
+  shows: ShowSummary[]; // already scoped to the active city and category
   cityLabel: string;
   onSelectShow: (showId: number) => void;
 }
@@ -96,15 +97,16 @@ function PosterCard({ exp, onSelect }: { exp: Experience; onSelect: () => void }
   return (
     <button type="button" className="rail-card" onClick={onSelect}>
       <div className={`rail-poster domain-${s.domain}`}>
+        <ShowPoster title={s.title} domain={s.domain} />
         <span className="rail-chip">{DOMAIN_LABEL[s.domain] ?? s.category}</span>
         {pct >= 40 && (
           <span className="rail-chip rail-chip-hot">
             <Flame size={11} /> {pct}% gone
           </span>
         )}
-        <div className="rail-poster-title">{s.title}</div>
       </div>
       <div className="rail-body">
+        <div className="rail-title">{s.title}</div>
         <div className="rail-when">{whenLabel(s.starts_at)}</div>
         <div className="rail-venue">
           <MapPin size={11} /> {exp.venues > 1 ? `${exp.venues} venues` : s.venue}
@@ -114,6 +116,9 @@ function PosterCard({ exp, onSelect }: { exp: Experience; onSelect: () => void }
     </button>
   );
 }
+
+// A row with one or two posters looks broken, so it is left out.
+const MIN_RAIL_ITEMS = 3;
 
 function Rail({
   title,
@@ -127,7 +132,7 @@ function Rail({
   onSelectShow: (id: number) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  if (items.length === 0) return null;
+  if (items.length < MIN_RAIL_ITEMS) return null;
   const scroll = (dir: number) => {
     const el = ref.current;
     if (el) el.scrollBy({ left: dir * el.clientWidth * 0.85, behavior: "smooth" });
@@ -210,6 +215,9 @@ export function DiscoveryHub({ shows, cityLabel, onSelectShow }: DiscoveryHubPro
           onMouseLeave={() => setPaused(false)}
         >
           <div className={`hero-slide domain-${hero.primary.domain}`} key={hero.primary.id}>
+            <div className="hero-poster">
+              <ShowPoster title={hero.primary.title} domain={hero.primary.domain} wide />
+            </div>
             <div className="hero-content">
               <span className="hero-kicker">
                 <Flame size={13} /> Top pick in {cityLabel}
@@ -225,7 +233,7 @@ export function DiscoveryHub({ shows, cityLabel, onSelectShow }: DiscoveryHubPro
                 <button type="button" className="btn btn-primary" onClick={() => onSelectShow(hero.primary.id)}>
                   Book now · from {formatINR(hero.minPrice)}
                 </button>
-                {fillRatio(hero) > 0 && (
+                {Math.round(fillRatio(hero) * 100) >= 1 && (
                   <span className="hero-fill">{Math.round(fillRatio(hero) * 100)}% of seats taken</span>
                 )}
               </div>
@@ -265,7 +273,11 @@ export function DiscoveryHub({ shows, cityLabel, onSelectShow }: DiscoveryHubPro
         </section>
       )}
 
-      <Rail title="Selling fast" icon={<Flame size={16} />} items={sellingFast} onSelectShow={onSelectShow} />
+      <Rail
+        title={sellingFast.slice(0, MIN_RAIL_ITEMS).every((e) => e.sold > 0) ? "Selling fast" : "More picks"}
+        icon={<Flame size={16} />}
+        items={sellingFast}
+        onSelectShow={onSelectShow} />
       <Rail title="Happening today" icon={<Moon size={16} />} items={tonight} onSelectShow={onSelectShow} />
       <Rail title="This weekend" icon={<CalendarDays size={16} />} items={weekend} onSelectShow={onSelectShow} />
       <Rail title="Under ₹500" icon={<Wallet size={16} />} items={budget} onSelectShow={onSelectShow} />

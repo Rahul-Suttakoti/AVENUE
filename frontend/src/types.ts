@@ -53,6 +53,14 @@ export interface ShowSummary {
   total_count: number;
 }
 
+/** Counts for the Welcome page and city picker; no showtimes. */
+export interface ShowsOverview {
+  experiences: number;
+  venues: number;
+  /** City -> category -> number of titles. */
+  cities: Record<string, Partial<Record<ShowDomain, number>>>;
+}
+
 export interface SeatMapResponse {
   show: ShowSummary;
   seats: Seat[];

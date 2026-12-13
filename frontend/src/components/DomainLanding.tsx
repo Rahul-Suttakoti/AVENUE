@@ -1,15 +1,15 @@
+import type { ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Film, MapPin, Mic2, Music2, Sparkles, Trophy } from "lucide-react";
 import { formatINR } from "../api";
 import type { ShowDomain, ShowSummary } from "../types";
 import type { DomainFilter } from "./ShowSelector";
-import { DiscoveryHub } from "./DiscoveryHub";
 
 interface DomainLandingProps {
   allShows: ShowSummary[];
   activeCity: string;
+  liveBadge: ReactNode;
   onSelectDomain: (domain: DomainFilter) => void;
   onBackToCity: () => void;
-  onSelectShow: (showId: number) => void;
 }
 
 const DOMAINS: {
@@ -18,48 +18,50 @@ const DOMAINS: {
   subtitle: string;
   icon: typeof Film;
   iconColor: string;
-  pillClass: string;
 }[] = [
   {
     id: "MOVIES",
     title: "Movies",
-    subtitle: "IMAX 3D, 4DX, Dolby Atmos & latest theatrical releases",
+    subtitle: "Latest releases, IMAX to local screens",
     icon: Film,
     iconColor: "#2563eb",
-    pillClass: "pill-blue",
   },
   {
     id: "CONCERTS",
     title: "Concerts",
-    subtitle: "Stadium tours, music festivals & live artist performances",
+    subtitle: "Live music, gigs, parties & nightlife",
     icon: Music2,
     iconColor: "#e11d48",
-    pillClass: "pill-rose",
   },
   {
     id: "SPORTS",
     title: "Sports",
-    subtitle: "Cricket T20 clashes, football derbies, kabaddi & marathons",
+    subtitle: "Matches, fight nights, races & more",
     icon: Trophy,
     iconColor: "#059669",
-    pillClass: "pill-emerald",
   },
   {
     id: "COMEDY",
     title: "Comedy & Theatre",
-    subtitle: "Stand-up specials, candlelit symphonies & stage plays",
+    subtitle: "Stand-up, open mics & stage plays",
     icon: Mic2,
     iconColor: "#d97706",
-    pillClass: "pill-amber",
   },
 ];
+
+/** Just the place: "Toca Koramangala | Koramangala 5th Block, Bangalore · Bengaluru" -> "Toca Koramangala". */
+function shortVenueName(venue: string, city: string): string {
+  const name = venue.split(/\s*\|\s*|\s+[·–-]\s+|,\s*/)[0].trim();
+  const withoutCity = name.endsWith(` ${city}`) ? name.slice(0, -city.length).trim() : name;
+  return withoutCity || venue;
+}
 
 export function DomainLanding({
   allShows,
   activeCity,
+  liveBadge,
   onSelectDomain,
   onBackToCity,
-  onSelectShow,
 }: DomainLandingProps) {
   const cityLabel = activeCity === "ALL" ? "All India" : activeCity;
   const cityScopedShows =
@@ -74,13 +76,12 @@ export function DomainLanding({
         <button type="button" className="back-btn" onClick={onBackToCity}>
           <ArrowLeft size={14} /> Change City
         </button>
+        {liveBadge}
       </div>
 
-      <DiscoveryHub shows={cityScopedShows} cityLabel={cityLabel} onSelectShow={onSelectShow} />
-
-      <div className="city-landing-top" style={{ marginTop: 26 }}>
+      <div className="city-landing-top">
         <div className="landing-intro" style={{ margin: 0 }}>
-          <h2>Browse by category in {cityLabel}</h2>
+          <h2>What are you in the mood for in {cityLabel}?</h2>
           <p>
             Pick an entertainment category to explore dates, theaters, and live showtimes in{" "}
             {cityLabel}.
@@ -101,7 +102,7 @@ export function DomainLanding({
           const Icon = dom.icon;
           const domainShows = cityScopedShows.filter((s) => s.domain === dom.id);
           const uniqueShows = new Set(domainShows.map((s) => `${s.title}::${s.city}`)).size;
-          const venues = Array.from(new Set(domainShows.map((s) => s.venue)));
+          const venues = Array.from(new Set(domainShows.map((s) => shortVenueName(s.venue, s.city))));
           const minPrice = domainShows.reduce(
             (min, s) => (s.min_price_paise < min ? s.min_price_paise : min),
             domainShows[0]?.min_price_paise ?? 0
@@ -111,8 +112,8 @@ export function DomainLanding({
             venues.length === 0
               ? `No shows listed in ${cityLabel}`
               : venues.length <= 2
-              ? venues.join(", ")
-              : `${venues.slice(0, 2).join(", ")} +${venues.length - 2} more`;
+              ? venues.join(" · ")
+              : `${venues.slice(0, 2).join(" · ")} +${venues.length - 2} more`;
 
           return (
             <button
@@ -125,7 +126,7 @@ export function DomainLanding({
                 <div className="domain-icon-box">
                   <Icon size={22} color={dom.iconColor} />
                 </div>
-                <span className={`pill ${dom.pillClass}`}>
+                <span className="pill">
                   {uniqueShows} {uniqueShows === 1 ? "Show" : "Shows"}
                 </span>
               </div>
@@ -137,33 +138,13 @@ export function DomainLanding({
                 </p>
               </div>
 
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  paddingTop: 10,
-                  borderTop: "1px solid var(--border-light)",
-                  fontSize: 12.5,
-                  gap: 8,
-                  flexWrap: "wrap",
-                }}
-              >
-                <span style={{ color: "var(--ink-secondary)" }}>
-                  <MapPin size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />
-                  {venuePreview}
+              <div className="domain-card-foot">
+                <span className="domain-card-venues">
+                  <MapPin size={13} />
+                  <span>{venuePreview}</span>
                 </span>
-                <span
-                  style={{
-                    fontWeight: 700,
-                    color: "var(--ink-primary)",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 4,
-                  }}
-                >
-                  {minPrice > 0 ? `From ${formatINR(minPrice)}` : "Browse"}{" "}
-                  <ArrowRight size={14} />
+                <span className="domain-card-price">
+                  {minPrice > 0 ? `From ${formatINR(minPrice)}` : "Browse"} <ArrowRight size={14} />
                 </span>
               </div>
             </button>

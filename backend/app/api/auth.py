@@ -1,4 +1,4 @@
-"""Authentication routes: password login, registration, logout, OAuth (Google/GitHub), and password reset."""
+"""Authentication routes: password login, registration, logout, OAuth (Google), and password reset."""
 
 from __future__ import annotations
 
@@ -32,6 +32,9 @@ from app.schemas import (
 from app.services.audit_service import record_audit_event
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+# GitHub sign-in was removed on request (Dec 2026); only Google is offered.
+SUPPORTED_OAUTH_PROVIDERS = ("google",)
 
 
 def _to_user_out(user: User) -> UserOut:
@@ -161,9 +164,9 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)) ->
 
 @router.get("/oauth/{provider}/start", response_model=OAuthStartOut)
 async def oauth_start(provider: str) -> OAuthStartOut:
-    """Initiate Google or GitHub OAuth 2.0 flow with signed CSRF state."""
+    """Initiate Google OAuth 2.0 flow with signed CSRF state."""
     norm = provider.lower()
-    if norm not in ("google", "github"):
+    if norm not in SUPPORTED_OAUTH_PROVIDERS:
         raise HTTPException(status_code=404, detail="Unsupported OAuth provider.")
 
     settings = get_settings()
@@ -187,22 +190,6 @@ async def oauth_start(provider: str) -> OAuthStartOut:
             authorize_url=f"https://accounts.google.com/o/oauth2/v2/auth?{params}",
         )
 
-    if norm == "github" and settings.github_client_id:
-        params = urlencode(
-            {
-                "client_id": settings.github_client_id,
-                "redirect_uri": redirect_uri,
-                "scope": "read:user user:email",
-                "state": state,
-            }
-        )
-        return OAuthStartOut(
-            provider="github",
-            mode="external",
-            state=state,
-            authorize_url=f"https://github.com/login/oauth/authorize?{params}",
-        )
-
     if not settings.is_development:
         # The local consent screen trusts whatever email is typed, so it is dev-only.
         raise HTTPException(
@@ -213,7 +200,7 @@ async def oauth_start(provider: str) -> OAuthStartOut:
 
 
 async def _exchange_external_oauth(provider: str, code: str) -> tuple[str, str, str]:
-    """Exchange authorization code with Google or GitHub for (subject, email, display_name)."""
+    """Exchange a Google authorization code for (subject, email, display_name)."""
     settings = get_settings()
     redirect_uri = f"{settings.oauth_redirect_base_url}/oauth-callback/{provider}"
 
@@ -239,27 +226,7 @@ async def _exchange_external_oauth(provider: str, code: str) -> tuple[str, str, 
             ).json()
             return str(info["sub"]), str(info["email"]), str(info.get("name") or info["email"])
 
-        # GitHub
-        tok_resp = await client.post(
-            "https://github.com/login/oauth/access_token",
-            headers={"Accept": "application/json"},
-            data={
-                "client_id": settings.github_client_id,
-                "client_secret": settings.github_client_secret,
-                "code": code,
-                "redirect_uri": redirect_uri,
-            },
-        )
-        tok_resp.raise_for_status()
-        access_tok = tok_resp.json()["access_token"]
-        gh_user = (
-            await client.get(
-                "https://api.github.com/user",
-                headers={"Authorization": f"Bearer {access_tok}"},
-            )
-        ).json()
-        email = gh_user.get("email") or f"{gh_user['login']}@users.noreply.github.com"
-        return str(gh_user["id"]), str(email), str(gh_user.get("name") or gh_user["login"])
+        raise HTTPException(status_code=404, detail="Unsupported OAuth provider.")
 
 
 @router.post("/oauth/{provider}/callback", response_model=TokenResponse)
@@ -270,16 +237,13 @@ async def oauth_callback(
 ) -> TokenResponse:
     """Complete OAuth sign-in, link or create a CUSTOMER account, and issue a session token."""
     norm = provider.lower()
-    if norm not in ("google", "github"):
+    if norm not in SUPPORTED_OAUTH_PROVIDERS:
         raise HTTPException(status_code=404, detail="Unsupported OAuth provider.")
 
     _verify_oauth_state(body.state, norm)
     settings = get_settings()
 
-    if body.code and (
-        (norm == "google" and settings.google_client_id and settings.google_client_secret)
-        or (norm == "github" and settings.github_client_id and settings.github_client_secret)
-    ):
+    if body.code and settings.google_client_id and settings.google_client_secret:
         subject, email, display_name = await _exchange_external_oauth(norm, body.code)
     else:
         if not settings.is_development:

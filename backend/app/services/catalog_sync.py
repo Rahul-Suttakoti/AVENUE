@@ -6,8 +6,9 @@ Keeps Movies, Concerts, Sports, and Comedy shows continuously up to date:
 2. When `live_district_web_sync` is enabled, concurrently polls public District pages
    (`district.in/movies`, `district.in/events`) and ingests newly released movies
    (across 30-day multi-theater schedules) and live scheduled events with INR pricing.
-3. Automatically rolls any expired showtimes forward cleanly without duplicating
-   existing theater slots.
+3. Automatically rolls expired showtimes forward cleanly without duplicating existing
+   theater slots. Live District events are the exception: they keep District's real date,
+   follow its date/price changes, and drop out of the listings once they have started.
 """
 
 from __future__ import annotations
@@ -15,25 +16,38 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import random
 import re
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_session_factory, write_transaction
-from app.models import AuditLog, Show
-from app.seed import bulk_insert_shows
+from app.models import (
+    AuditLog,
+    Booking,
+    BookingStatus,
+    PaymentStatus,
+    Seat,
+    SeatStatus,
+    Show,
+)
+from app.services.live import publish
+from app.seed import _row_label_for_index, _tier_for_row, bulk_insert_shows
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_FEED_PATH = Path(__file__).resolve().parents[1] / "data" / "district_feed.json"
 IST_OFFSET = timedelta(hours=5, minutes=30)
+LIVE_EVENT_SLUG_PREFIX = "live-ev-"
+LIVE_EVENT_DESCRIPTION_PREFIX = "Live event synced directly from District"
 
 _LAST_SYNC_STATE: dict[str, Any] = {
     "last_synced_at": None,
@@ -123,41 +137,38 @@ def _extract_ld_itemlists(html: str) -> list[dict[str, Any]]:
     return results
 
 
-def _infer_event_domain(title: str, url: str) -> tuple[str, str]:
-    text = f"{title} {url}".lower()
-    if any(
-        kw in text
-        for kw in (
-            "odi",
-            "t20",
-            "ipl",
-            "isl ",
-            "cricket",
-            "football",
-            "tennis",
-            "badminton",
-            "kabaddi",
-            "marathon",
-            "run ",
-            "fc vs",
-        )
-    ):
-        return "SPORTS", "Live Match"
-    if any(
-        kw in text
-        for kw in (
-            "comedy",
-            "standup",
-            "stand-up",
-            "theatrical",
-            "theatre",
-            "play",
-            "improv",
-            "poetry",
-            "symphony",
-        )
-    ):
-        return "COMEDY", "Live Stage"
+# First match wins. Whole words only, so "Brunch" is not a run and "Playlist" is not a play.
+_EVENT_KINDS: tuple[tuple[str, str, str], ...] = (
+    (
+        "SPORTS",
+        "Combat Sports",
+        r"mma|ufc|(kick)?boxing|muay thai|wrestling|fight(s| night)?|contender series",
+    ),
+    ("SPORTS", "Horse Racing", r"horse rac(e|es|ing)|turf club|derby day"),
+    (
+        "SPORTS",
+        "Live Match",
+        r"odi|t20|ipl|isl|cricket|football|tennis|badminton|shuttle\w*|kabaddi|hockey|"
+        r"basketball|volleyball|grand prix|fc vs",
+    ),
+    ("SPORTS", "Run", r"marathon|run|\d+k run"),
+    (
+        "COMEDY",
+        "Live Stage",
+        r"comedy|comedian|stand-?up|theatrical|theatre|play|improv|poetry|symphony",
+    ),
+    # There is no food or nightlife section, so these stay under Concerts with an honest label.
+    ("CONCERTS", "Food & Drink", r"feast|brunch|breakfast|dinner|lunch"),
+    ("CONCERTS", "New Year Party", r"nye|new year('s)?"),
+)
+
+
+def _infer_event_domain(title: str) -> tuple[str, str]:
+    """Pick the section and label for a District event, which only gives us its title."""
+    text = title.lower().replace("\u2019", "'")
+    for domain, category, pattern in _EVENT_KINDS:
+        if re.search(rf"\b(?:{pattern})\b", text):
+            return domain, category
     return "CONCERTS", "Live Event"
 
 
@@ -235,8 +246,6 @@ def parse_district_events_html(html: str, now: datetime) -> list[dict[str, Any]]
             continue
         if start_dt.tzinfo is None:
             start_dt = start_dt.replace(tzinfo=timezone.utc)
-        if start_dt < now - timedelta(hours=1):
-            start_dt = now + timedelta(days=1)
 
         loc = ev.get("location") or {}
         venue_name = str(loc.get("name") or "City Arena").strip()
@@ -244,17 +253,19 @@ def parse_district_events_html(html: str, now: datetime) -> list[dict[str, Any]]
         city = _normalize_city(str(addr.get("addressLocality") or "Bengaluru"))
         full_venue = venue_name if city.lower() in venue_name.lower() else f"{venue_name} · {city}"
 
-        domain, category = _infer_event_domain(title, url)
+        domain, category = _infer_event_domain(title)
         raw_price = str((ev.get("offers") or {}).get("price") or "").strip()
         try:
             base_inr = max(199, int(float(raw_price)))
+            price_known = True
         except ValueError:
             base_inr = 499
+            price_known = False
         standard_paise = base_inr * 100
         premium_paise = int(standard_paise * 1.8)
         vip_paise = int(standard_paise * 3.0)
 
-        slug = f"live-ev-{_slugify(url.split('/')[-1] or title)}"
+        slug = f"{LIVE_EVENT_SLUG_PREFIX}{_slugify(url.split('/')[-1] or title)}"[:120]
         if slug in seen_slugs:
             continue
         seen_slugs.add(slug)
@@ -266,13 +277,14 @@ def parse_district_events_html(html: str, now: datetime) -> list[dict[str, Any]]
             {
                 "slug": slug,
                 "domain": domain,
-                "title": title,
+                "title": title[:200],
                 "category": category,
                 "city": city,
-                "venue": full_venue,
+                "venue": full_venue[:200],
                 "format_tag": "Live Experience · M-Ticket",
                 "starts_at": start_dt.isoformat(),
-                "description": f"Live event synced directly from District ({city}).",
+                "description": f"{LIVE_EVENT_DESCRIPTION_PREFIX} ({city}).",
+                "price_known": price_known,
                 "vip_paise": vip_paise,
                 "premium_paise": premium_paise,
                 "standard_paise": standard_paise,
@@ -285,6 +297,25 @@ def parse_district_events_html(html: str, now: datetime) -> list[dict[str, Any]]
     return event_specs
 
 
+# Politeness towards District: never read it twice within MIN_GAP, and after a failed read wait
+# FIRST_PAUSE, doubling up to MAX_PAUSE while it keeps failing.
+DISTRICT_MIN_GAP = 300.0
+DISTRICT_FIRST_PAUSE = 1800.0
+DISTRICT_MAX_PAUSE = 6 * 3600.0
+_next_district_read = 0.0
+_district_failures = 0
+
+
+def _note_district_read(ok: bool) -> None:
+    global _next_district_read, _district_failures
+    _district_failures = 0 if ok else _district_failures + 1
+    wait = DISTRICT_MIN_GAP
+    if not ok:
+        wait = min(DISTRICT_FIRST_PAUSE * 2 ** (_district_failures - 1), DISTRICT_MAX_PAUSE)
+        logger.warning("District events sync paused for %.0f minutes after a failed read", wait / 60)
+    _next_district_read = time.monotonic() + wait
+
+
 async def _fetch_live_district_items(
     now: datetime, existing_movie_titles: set[str]
 ) -> tuple[list[dict[str, Any]], int]:
@@ -295,7 +326,10 @@ async def _fetch_live_district_items(
     )
     discovered: list[dict[str, Any]] = []
     live_titles_count = 0
+    if time.monotonic() < _next_district_read:
+        return discovered, live_titles_count
 
+    ok = False
     try:
         async with httpx.AsyncClient(
             timeout=6.0,
@@ -304,6 +338,7 @@ async def _fetch_live_district_items(
         ) as client:
             responses = await asyncio.gather(*(client.get(u) for u in urls), return_exceptions=True)
 
+        ok = all(isinstance(r, httpx.Response) and r.status_code == 200 for r in responses)
         movies_resp, events_resp = responses[0], responses[1]
         if isinstance(movies_resp, httpx.Response) and movies_resp.status_code == 200:
             live_movies = parse_district_movies_html(movies_resp.text, now)
@@ -318,7 +353,9 @@ async def _fetch_live_district_items(
             live_titles_count += len(live_events)
             discovered.extend(live_events)
     except Exception:
+        ok = False
         logger.warning("Live District web fetch failed; continuing with synced local feed.")
+    _note_district_read(ok)
 
     return discovered, live_titles_count
 
@@ -343,6 +380,140 @@ async def _load_feed_items(feed_path: Path | None = None) -> tuple[list[dict[str
         return [], "none"
     raw = json.loads(path.read_text(encoding="utf-8"))
     return (raw if isinstance(raw, list) else []), str(path.name)
+
+
+def _as_utc(value: datetime) -> datetime:
+    return (
+        value.replace(tzinfo=timezone.utc)
+        if value.tzinfo is None
+        else value.astimezone(timezone.utc)
+    )
+
+
+def _is_live_district_event(show: Show) -> bool:
+    """True only for events ingested from district.in (not feed, admin or partner shows)."""
+    return (
+        show.external_source is None
+        and show.slug.startswith(LIVE_EVENT_SLUG_PREFIX)
+        and show.description.startswith(LIVE_EVENT_DESCRIPTION_PREFIX)
+    )
+
+
+def _system_audit(show: Show, event_type: str, actor: str, detail: str) -> AuditLog:
+    return AuditLog(
+        show_id=show.id,
+        booking_id=None,
+        event_type=event_type,
+        actor=actor,
+        actor_role="SYSTEM" if actor == "system" else "ADMIN",
+        detail=detail,
+    )
+
+
+async def _follow_district_date(
+    session: AsyncSession, show: Show, item: dict[str, Any], actor: str
+) -> bool:
+    """Move an event to District's date, unless someone has paid for or is holding seats."""
+    new_start = _as_utc(datetime.fromisoformat(str(item["starts_at"])))
+    old_start = _as_utc(show.starts_at)
+    if new_start == old_start:
+        return False
+
+    paid = await session.scalar(
+        select(func.count())
+        .select_from(Booking)
+        .where(
+            Booking.show_id == show.id,
+            or_(
+                Booking.status == BookingStatus.CONFIRMED.value,
+                Booking.payment_status.in_(
+                    [PaymentStatus.PAID.value, PaymentStatus.PROCESSING.value]
+                ),
+            ),
+        )
+    )
+    if paid:
+        detail = (
+            f"District moved '{show.title}' from {old_start.isoformat()} to "
+            f"{new_start.isoformat()}; date kept because it has paid bookings."
+        )
+        # The sync runs every minute, so record each distinct change only once.
+        already_logged = await session.scalar(
+            select(AuditLog.id)
+            .where(
+                AuditLog.show_id == show.id,
+                AuditLog.event_type == "DISTRICT_DATE_CHANGE_KEPT",
+                AuditLog.detail == detail,
+            )
+            .limit(1)
+        )
+        if already_logged is None:
+            session.add(_system_audit(show, "DISTRICT_DATE_CHANGE_KEPT", actor, detail))
+        return False
+
+    held = await session.scalar(
+        select(func.count())
+        .select_from(Seat)
+        .where(Seat.show_id == show.id, Seat.status == SeatStatus.HELD.value)
+    )
+    if held:
+        return False  # A checkout is in progress; the next sync tries again.
+
+    show.starts_at = new_start
+    session.add(
+        _system_audit(
+            show,
+            "DISTRICT_DATE_UPDATED",
+            actor,
+            f"'{show.title}' moved from {old_start.isoformat()} to {new_start.isoformat()}.",
+        )
+    )
+    return True
+
+
+async def _follow_district_prices(
+    session: AsyncSession, show: Show, item: dict[str, Any], actor: str
+) -> bool:
+    """Re-price AVAILABLE seats only; held and booked seats keep their price."""
+    if not item.get("price_known"):
+        return False
+
+    num_rows = -(-int(item["total_seats"]) // int(item["seats_per_row"]))
+    changed_seats = 0
+    for row_idx in range(num_rows):
+        _, price = _tier_for_row(
+            show.domain,
+            row_idx,
+            num_rows,
+            item["vip_paise"],
+            item["premium_paise"],
+            item["standard_paise"],
+        )
+        result = await session.execute(
+            update(Seat)
+            .where(
+                Seat.show_id == show.id,
+                Seat.row_label == _row_label_for_index(row_idx),
+                Seat.status == SeatStatus.AVAILABLE.value,
+                Seat.price_paise != price,
+            )
+            .values(price_paise=price, version=Seat.version + 1)
+            .execution_options(synchronize_session=False)
+        )
+        changed_seats += result.rowcount or 0
+    if not changed_seats:
+        return False
+
+    session.add(
+        _system_audit(
+            show,
+            "DISTRICT_PRICE_UPDATED",
+            actor,
+            f"'{show.title}' now from INR {item['standard_paise'] // 100}; "
+            f"{changed_seats} available seats re-priced.",
+        )
+    )
+    return True
 
 
 async def sync_district_catalog(
@@ -395,6 +566,12 @@ async def sync_district_catalog(
             slug = str(item["slug"])
             existing = by_slug.get(slug)
             if existing is None:
+                if (
+                    slug.startswith(LIVE_EVENT_SLUG_PREFIX)
+                    and item.get("starts_at")
+                    and _as_utc(datetime.fromisoformat(str(item["starts_at"]))) <= now
+                ):
+                    continue  # Already started on District: nothing to sell.
                 if slug not in queued_slugs:
                     to_insert.append(item)
                     queued_slugs.add(slug)
@@ -404,7 +581,18 @@ async def sync_district_catalog(
                     if field in item and getattr(existing, field) != item[field]:
                         setattr(existing, field, item[field])
                         changed = True
+                if "price_known" in item and _is_live_district_event(existing):
+                    changed |= await _follow_district_date(session, existing, item, actor)
+                    changed |= await _follow_district_prices(session, existing, item, actor)
                 if changed:
+                    updated_meta += 1
+
+        # Events saved earlier follow the current section rules, listed today or not.
+        for show in existing_shows:
+            if _is_live_district_event(show):
+                section = _infer_event_domain(show.title)
+                if (show.domain, show.category) != section:
+                    show.domain, show.category = section
                     updated_meta += 1
 
         # Also avoid adding a movie title already queued in to_insert twice
@@ -429,11 +617,32 @@ async def sync_district_catalog(
             )
             for s in refreshed_shows
         }
+        ended_already_logged = set(
+            (
+                await session.execute(
+                    select(AuditLog.show_id).where(AuditLog.event_type == "DISTRICT_EVENT_ENDED")
+                )
+            ).scalars().all()
+        )
         for show in refreshed_shows:
             show_dt = show.starts_at
             if show_dt.tzinfo is None:
                 show_dt = show_dt.replace(tzinfo=timezone.utc)
             if show_dt < now - timedelta(hours=1):
+                if _is_live_district_event(show):
+                    # Finished: stays in the past, so it leaves the listings. Never deleted,
+                    # so ticket history is intact.
+                    if show.id not in ended_already_logged:
+                        session.add(
+                            _system_audit(
+                                show,
+                                "DISTRICT_EVENT_ENDED",
+                                actor,
+                                f"'{show.title}' started {show_dt.isoformat()}; "
+                                "removed from upcoming listings.",
+                            )
+                        )
+                    continue
                 old_key = (show.domain, show.title, show.city, show.venue, show_dt)
                 occupied_slots.discard(old_key)
                 while show_dt < now + timedelta(hours=2) or (
@@ -459,6 +668,8 @@ async def sync_district_catalog(
                 )
             )
 
+    if added or rolled or updated_meta:
+        publish("shows")
     _LAST_SYNC_STATE.update(
         {
             "last_synced_at": now.isoformat(),
@@ -498,7 +709,8 @@ async def run_catalog_sync_loop(interval_seconds: float, stop_event: asyncio.Eve
         except Exception:
             logger.exception("Error during automatic District catalog sync.")
 
+        wait = interval_seconds * random.uniform(1.0, 1.2)
         try:
-            await asyncio.wait_for(stop_event.wait(), timeout=interval_seconds)
+            await asyncio.wait_for(stop_event.wait(), timeout=wait)
         except asyncio.TimeoutError:
             continue

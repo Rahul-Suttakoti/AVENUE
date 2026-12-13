@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from redis import asyncio as aioredis
 
 from app.config import get_settings
+from app.services.live import publish
 
 
 @dataclass
@@ -154,6 +155,7 @@ class RedisService:
         self._redis_url = redis_url if redis_url is not None else get_settings().redis_url
         self._client: aioredis.Redis | None = None
         self._fallback = _InMemoryStore()
+        self._seat_map_versions: dict[int, int] = defaultdict(int)
 
     async def _get_client(self) -> aioredis.Redis | None:
         if not self._redis_url:
@@ -187,7 +189,15 @@ class RedisService:
                 pass
         return await self._fallback.get(key)
 
-    async def set_seat_map(self, show_id: int, payload_json: str, ttl_seconds: int = 15) -> None:
+    def seat_map_version(self, show_id: int) -> int:
+        """Changes whenever the show's seats do (within this process)."""
+        return self._seat_map_versions[show_id]
+
+    async def set_seat_map(
+        self, show_id: int, payload_json: str, ttl_seconds: int = 15, version: int | None = None
+    ) -> None:
+        if version is not None and version != self._seat_map_versions[show_id]:
+            return  # A seat changed while this map was being read: don't cache the old one.
         key = self._seat_map_key(show_id)
         client = await self._get_client()
         if client is not None:
@@ -199,6 +209,8 @@ class RedisService:
         await self._fallback.set(key, payload_json, ex=ttl_seconds)
 
     async def invalidate_seat_map(self, show_id: int) -> None:
+        """Drop the cached map after a committed seat change and tell open pages about it."""
+        self._seat_map_versions[show_id] += 1
         key = self._seat_map_key(show_id)
         client = await self._get_client()
         if client is not None:
@@ -207,6 +219,7 @@ class RedisService:
             except Exception:
                 pass
         await self._fallback.delete(key)
+        publish("seats", show_id=show_id)
 
     async def check_rate_limit(
         self, subject: str, max_requests: int, window_seconds: int

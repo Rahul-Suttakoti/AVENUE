@@ -158,7 +158,7 @@ export function CheckoutPage({
                 <CheckCircle2 size={18} />
                 <strong>Booking Confirmed! Your seats are locked in.</strong>
               </div>
-              <div style={{ fontSize: 12.5, color: "#047857", marginTop: 6 }}>
+              <div style={{ fontSize: 12.5, color: "var(--emerald)", marginTop: 6 }}>
                 Booking Reference:{" "}
                 <span className="mono" style={{ fontWeight: 700 }}>
                   #{booking.id.slice(0, 8).toUpperCase()}

@@ -58,30 +58,30 @@ const TIER_RINGS: {
     title: "VIP Hospitality",
     rIn: 96,
     rOut: 140,
-    fill: "#fef3c7",
-    stroke: "#f59e0b",
-    activeFill: "#d97706",
-    text: "#92400e",
+    fill: "#f5e9d6",
+    stroke: "#b98a4e",
+    activeFill: "#9a6c32",
+    text: "#6b4a1f",
   },
   {
     key: "PREMIUM",
     title: "Lower Bowl",
     rIn: 147,
     rOut: 196,
-    fill: "#e0f2fe",
-    stroke: "#0ea5e9",
-    activeFill: "#0284c7",
-    text: "#075985",
+    fill: "#f8e4e0",
+    stroke: "#c8776c",
+    activeFill: "#c42b22",
+    text: "#7d2a22",
   },
   {
     key: "STANDARD",
     title: "Upper Tier",
     rIn: 203,
     rOut: 254,
-    fill: "#f1f5f9",
-    stroke: "#64748b",
-    activeFill: "#0f172a",
-    text: "#334155",
+    fill: "#f3efe8",
+    stroke: "#a89e92",
+    activeFill: "#17120f",
+    text: "#5a524b",
   },
 ];
 
@@ -231,15 +231,15 @@ export function StadiumBowlMap({
           aria-label={`Circular stadium seating stands for ${show.venue}`}
         >
           {/* Outer Stadium Roof & Floodlight Pylons */}
-          <circle cx={cx} cy={cy} r={266} fill="#f8fafc" stroke="#cbd5e1" strokeWidth={2} />
-          <circle cx={cx} cy={cy} r={258} fill="#ffffff" stroke="#e2e8f0" strokeWidth={1} />
+          <circle cx={cx} cy={cy} r={266} fill="#f8f5f0" stroke="#dcd3c6" strokeWidth={2} />
+          <circle cx={cx} cy={cy} r={258} fill="#ffffff" stroke="#ebe4da" strokeWidth={1} />
 
           {/* Corner Floodlight Towers */}
           {[45, 135, 225, 315].map((ang) => {
             const tower = polarToCartesian(cx, cy, 265, ang);
             return (
               <g key={ang}>
-                <circle cx={tower.x} cy={tower.y} r={8} fill="#e2e8f0" stroke="#94a3b8" strokeWidth={1.2} />
+                <circle cx={tower.x} cy={tower.y} r={8} fill="#ebe4da" stroke="#b5aca1" strokeWidth={1.2} />
                 <circle cx={tower.x} cy={tower.y} r={3.5} fill="#fbbf24" />
               </g>
             );
@@ -263,13 +263,17 @@ export function StadiumBowlMap({
             );
             const rMid = (tierCfg.rIn + tierCfg.rOut) / 2;
             const labelPos = polarToCartesian(cx, cy, rMid, dirCfg.midDeg);
+            // Side stands are narrow, so their labels run along the stand.
+            const labelTurn =
+              block.direction === "EAST" ? 90 : block.direction === "WEST" ? -90 : 0;
+            const labelTransform = `rotate(${labelTurn} ${labelPos.x} ${labelPos.y})`;
 
             const fillColor = isSoldOut
               ? "#e2e8f0"
               : isSelected
               ? tierCfg.activeFill
               : tierCfg.fill;
-            const strokeColor = isSelected ? "#0f172a" : tierCfg.stroke;
+            const strokeColor = isSelected ? "#17120f" : tierCfg.stroke;
             const labelTextColor = isSelected ? "#ffffff" : isSoldOut ? "#94a3b8" : tierCfg.text;
 
             return (
@@ -289,6 +293,7 @@ export function StadiumBowlMap({
                 />
                 <text
                   x={labelPos.x}
+                  transform={labelTransform}
                   y={labelPos.y - 6}
                   textAnchor="middle"
                   dominantBaseline="central"
@@ -301,6 +306,7 @@ export function StadiumBowlMap({
                 </text>
                 <text
                   x={labelPos.x}
+                  transform={labelTransform}
                   y={labelPos.y + 7}
                   textAnchor="middle"
                   dominantBaseline="central"
@@ -341,7 +347,7 @@ export function StadiumBowlMap({
             </g>
           ) : (
             <g>
-              <circle cx={cx} cy={cy} r={86} fill="#dcfce7" stroke="#4ade80" strokeWidth={2} />
+              <circle cx={cx} cy={cy} r={86} fill="#cfe3cf" stroke="#8fb893" strokeWidth={2} />
               <circle
                 cx={cx}
                 cy={cy}
@@ -413,8 +419,8 @@ export function StadiumBowlMap({
                     width={84}
                     height={48}
                     rx={3}
-                    fill="#dbeafe"
-                    stroke="#2563eb"
+                    fill="#cfe3cf"
+                    stroke="#5f8f63"
                     strokeWidth={1.2}
                   />
                   <line x1={cx} y1={cy - 24} x2={cx} y2={cy + 24} stroke="#ffffff" strokeWidth={1.6} />

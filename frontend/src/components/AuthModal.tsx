@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeft, KeyRound, Mail, X } from "lucide-react";
 import { api } from "../api";
 import type { TokenResponse } from "../types";
@@ -9,6 +9,9 @@ interface AuthModalProps {
   onLogin: (username: string, password: string) => Promise<void>;
   onRegister: (username: string, displayName: string, password: string) => Promise<void>;
   onOAuthComplete: (res: TokenResponse) => void;
+  /** "page" renders the form inline (full-page sign-in step) instead of as a popup. */
+  variant?: "modal" | "page";
+  initialMode?: "login" | "register";
 }
 
 type ModalMode = "login" | "register" | "forgot" | "oauth_consent";
@@ -24,31 +27,26 @@ function GoogleIcon() {
   );
 }
 
-function GitHubIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-      <path
-        fill="#0F172A"
-        d="M12 2C6.48 2 2 6.58 2 12.23c0 4.52 2.87 8.35 6.84 9.7.5.1.68-.22.68-.48 0-.24-.01-.87-.01-1.71-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.05 1.53 1.05.89 1.57 2.34 1.12 2.91.85.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.27 2.75 1.05A9.3 9.3 0 0 1 12 6.84c.85 0 1.7.12 2.5.35 1.91-1.32 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.81-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.48A10.22 10.22 0 0 0 22 12.23C22 6.58 17.52 2 12 2z"
-      />
-    </svg>
-  );
-}
-
 export function AuthModal({
   open,
   onClose,
   onLogin,
   onRegister,
   onOAuthComplete,
+  variant = "modal",
+  initialMode = "login",
 }: AuthModalProps) {
-  const [mode, setMode] = useState<ModalMode>("login");
+  const isPage = variant === "page";
+  const [mode, setMode] = useState<ModalMode>(initialMode);
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // Sign-up inputs are read-only until touched: Chrome ignores autocomplete="off" when it has
+  // a saved login for the site, but never fills a read-only input.
+  const [unlocked, setUnlocked] = useState(false);
 
   // Password reset state
   const [resetCode, setResetCode] = useState("");
@@ -56,17 +54,40 @@ export function AuthModal({
   const [codeIssued, setCodeIssued] = useState(false);
 
   // OAuth state
-  const [oauthProvider, setOauthProvider] = useState<"google" | "github">("google");
   const [oauthState, setOauthState] = useState("");
   const [oauthEmail, setOauthEmail] = useState("");
   const [oauthName, setOauthName] = useState("");
 
-  if (!open) return null;
+  const clearFields = () => {
+    setUsername("");
+    setDisplayName("");
+    setPassword("");
+    setUnlocked(false);
+  };
+
+  // The popup stays mounted while closed, so it must not reopen with old values in it.
+  useEffect(() => {
+    if (!open) clearFields();
+  }, [open]);
+
+  if (!open && !isPage) return null;
 
   const resetMessages = () => {
     setError(null);
     setInfoMsg(null);
   };
+
+  const switchMode = (next: "login" | "register") => {
+    if (next === mode) return;
+    clearFields();
+    setMode(next);
+    resetMessages();
+  };
+
+  const signingUp = mode === "register";
+  const signupGuard = signingUp
+    ? { readOnly: !unlocked, onFocus: () => setUnlocked(true), onPointerDown: () => setUnlocked(true) }
+    : {};
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,16 +108,15 @@ export function AuthModal({
     }
   };
 
-  const handleStartOAuth = async (provider: "google" | "github") => {
+  const handleStartOAuth = async () => {
     resetMessages();
     setSubmitting(true);
     try {
-      const start = await api.oauthStart(provider);
+      const start = await api.oauthStart("google");
       if (start.mode === "external" && start.authorize_url) {
         window.location.href = start.authorize_url;
         return;
       }
-      setOauthProvider(provider);
       setOauthState(start.state);
       setMode("oauth_consent");
     } catch (err) {
@@ -111,7 +131,7 @@ export function AuthModal({
     resetMessages();
     setSubmitting(true);
     try {
-      const res = await api.oauthCallback(oauthProvider, {
+      const res = await api.oauthCallback("google", {
         state: oauthState,
         email: oauthEmail,
         display_name: oauthName,
@@ -164,8 +184,7 @@ export function AuthModal({
   };
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Account Sign In">
-      <div className="modal-card">
+    <AuthFrame isPage={isPage}>
         <div className="card-header" style={{ marginBottom: 12 }}>
           <h3 className="card-title">
             <KeyRound size={16} color="var(--brand)" />
@@ -175,11 +194,13 @@ export function AuthModal({
               ? "Create Your Account"
               : mode === "forgot"
               ? "Reset Your Password"
-              : `Continue with ${oauthProvider === "google" ? "Google" : "GitHub"}`}
+              : "Continue with Google"}
           </h3>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
-            <X size={14} />
-          </button>
+          {!isPage && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
+              <X size={14} />
+            </button>
+          )}
         </div>
 
         {(mode === "login" || mode === "register") && (
@@ -188,20 +209,14 @@ export function AuthModal({
               <button
                 type="button"
                 className={`nav-tab ${mode === "login" ? "active" : ""}`}
-                onClick={() => {
-                  setMode("login");
-                  resetMessages();
-                }}
+                onClick={() => switchMode("login")}
               >
                 Sign In
               </button>
               <button
                 type="button"
                 className={`nav-tab ${mode === "register" ? "active" : ""}`}
-                onClick={() => {
-                  setMode("register");
-                  resetMessages();
-                }}
+                onClick={() => switchMode("register")}
               >
                 Create Account
               </button>
@@ -212,30 +227,28 @@ export function AuthModal({
                 type="button"
                 className="oauth-btn"
                 disabled={submitting}
-                onClick={() => handleStartOAuth("google")}
+                onClick={handleStartOAuth}
               >
-                <GoogleIcon /> Google
-              </button>
-              <button
-                type="button"
-                className="oauth-btn"
-                disabled={submitting}
-                onClick={() => handleStartOAuth("github")}
-              >
-                <GitHubIcon /> GitHub
+                <GoogleIcon /> Continue with Google
               </button>
             </div>
 
             <div className="auth-divider">or continue with username</div>
 
             <form
+              key={mode}
+              autoComplete={signingUp ? "off" : "on"}
               onSubmit={handleSubmit}
               style={{ display: "flex", flexDirection: "column", gap: 10 }}
             >
               <div className="field">
-                <label>Username</label>
+                <label htmlFor={signingUp ? "signup-username" : "username"}>Username</label>
                 <input
                   required
+                  id={signingUp ? "signup-username" : "username"}
+                  name={signingUp ? "signup-username" : "username"}
+                  autoComplete={signingUp ? "off" : "username"}
+                  {...signupGuard}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="Enter username"
@@ -244,9 +257,13 @@ export function AuthModal({
 
               {mode === "register" && (
                 <div className="field">
-                  <label>Full Name</label>
+                  <label htmlFor="signup-full-name">Full Name</label>
                   <input
                     required
+                    id="signup-full-name"
+                    name="signup-full-name"
+                    autoComplete="off"
+                    {...signupGuard}
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
                     placeholder="Enter your full name"
@@ -263,7 +280,9 @@ export function AuthModal({
                     marginBottom: 4,
                   }}
                 >
-                  <label style={{ marginBottom: 0 }}>Password</label>
+                  <label htmlFor={signingUp ? "signup-password" : "password"} style={{ marginBottom: 0 }}>
+                    Password
+                  </label>
                   {mode === "login" && (
                     <button
                       type="button"
@@ -281,6 +300,10 @@ export function AuthModal({
                 <input
                   required
                   type="password"
+                  id={signingUp ? "signup-password" : "password"}
+                  name={signingUp ? "signup-password" : "password"}
+                  autoComplete={signingUp ? "new-password" : "current-password"}
+                  {...signupGuard}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter password"
@@ -404,9 +427,7 @@ export function AuthModal({
               style={{ display: "flex", flexDirection: "column", gap: 10 }}
             >
               <div className="field">
-                <label>
-                  {oauthProvider === "google" ? "Google Email" : "GitHub Email"}
-                </label>
+                <label>Google Email</label>
                 <input
                   required
                   type="email"
@@ -432,12 +453,20 @@ export function AuthModal({
               <button type="submit" className="btn btn-primary" disabled={submitting}>
                 {submitting
                   ? "Connecting..."
-                  : `Continue with ${oauthProvider === "google" ? "Google" : "GitHub"}`}
+                  : "Continue with Google"}
               </button>
             </form>
           </div>
         )}
-      </div>
+    </AuthFrame>
+  );
+}
+
+function AuthFrame({ isPage, children }: { isPage: boolean; children: React.ReactNode }) {
+  if (isPage) return <div className="auth-panel">{children}</div>;
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Account Sign In">
+      <div className="modal-card">{children}</div>
     </div>
   );
 }

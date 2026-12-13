@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_session_factory, write_transaction
+from app.services.live import publish
 from app.listings.base import (
     ExternalEvent,
     ExternalShowtime,
@@ -253,6 +254,8 @@ async def _invalidate(show_ids: set[int]) -> None:
             await redis.invalidate_seat_map(show_id)
         except Exception:  # cache only; never fail a sync over it
             logger.debug("Seat map cache invalidation failed for show %s", show_id)
+    if show_ids:
+        publish("shows")
 
 
 async def pull_listings(

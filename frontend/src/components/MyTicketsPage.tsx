@@ -75,11 +75,11 @@ export function MyTicketsPage({
                         <strong>{show ? show.title : `Event #${b.show_id}`}</strong>
                         {show && (
                           <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
-                            {show.venue} · {show.city}
+                            {show.venue.includes(show.city) ? show.venue : `${show.venue} · ${show.city}`}
                           </div>
                         )}
                         {isRefunded && (
-                          <div style={{ fontSize: 11.5, color: "#047857", marginTop: 2 }}>
+                          <div style={{ fontSize: 11.5, color: "var(--emerald)", marginTop: 2 }}>
                             Refunded {formatINR(b.refund_paise!)} ({b.deduction_percent ?? 0}% fee deducted)
                           </div>
                         )}

@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
 import { ArrowRight, Building2, Globe, MapPin, Search } from "lucide-react";
-import type { ShowSummary } from "../types";
+import type { ShowsOverview } from "../types";
 
 interface CityLandingProps {
   cities: string[];
-  allShows: ShowSummary[];
+  overview: ShowsOverview | null;
   onSelectCity: (city: string) => void;
 }
 
@@ -23,25 +23,19 @@ const FEATURED_CITY_ORDER = [
   "Lucknow",
 ];
 
-export function CityLanding({ cities, allShows, onSelectCity }: CityLandingProps) {
+export function CityLanding({ cities, overview, onSelectCity }: CityLandingProps) {
   const [cityQuery, setCityQuery] = useState("");
 
-  const cityStats = useMemo(() => {
-    const stats = new Map<string, { showTitles: Set<string>; domains: Set<string> }>();
-    for (const s of allShows) {
-      let entry = stats.get(s.city);
-      if (!entry) {
-        entry = {
-          showTitles: new Set(),
-          domains: new Set(),
-        };
-        stats.set(s.city, entry);
-      }
-      entry.showTitles.add(`${s.domain}::${s.title}`);
-      entry.domains.add(s.domain);
-    }
-    return stats;
-  }, [allShows]);
+  const cityStats = useMemo(
+    () =>
+      new Map(
+        Object.entries(overview?.cities ?? {}).map(([city, byDomain]) => {
+          const counts = Object.values(byDomain);
+          return [city, { shows: counts.reduce((a, b) => a + b, 0), categories: counts.length }];
+        })
+      ),
+    [overview]
+  );
 
   const q = cityQuery.trim().toLowerCase();
 
@@ -56,9 +50,20 @@ export function CityLanding({ cities, allShows, onSelectCity }: CityLandingProps
     return cities.filter((c) => !popularSet.has(c) && (!q || c.toLowerCase().includes(q)));
   }, [cities, q]);
 
+  // A to Z groups once the list is too long to scan as one block.
+  const cityGroups = useMemo(() => {
+    if (otherCities.length <= 60) return [{ letter: "", names: otherCities }];
+    const groups = new Map<string, string[]>();
+    for (const c of otherCities) {
+      const letter = c[0].toUpperCase();
+      groups.set(letter, [...(groups.get(letter) ?? []), c]);
+    }
+    return Array.from(groups, ([letter, names]) => ({ letter, names }));
+  }, [otherCities]);
+
   const totalUniqueShows = useMemo(
-    () => new Set(allShows.map((s) => `${s.domain}::${s.title}::${s.city}`)).size,
-    [allShows]
+    () => Array.from(cityStats.values()).reduce((sum, c) => sum + c.shows, 0),
+    [cityStats]
   );
 
   return (
@@ -66,7 +71,7 @@ export function CityLanding({ cities, allShows, onSelectCity }: CityLandingProps
       <div className="city-landing-top">
         <div className="landing-intro" style={{ margin: 0 }}>
           <h2>Your city. Your experiences.</h2>
-          <p>Movies · Events · Experiences. Pick your city to see what's on near you.</p>
+          <p>Movies · Events · Dining · Experiences</p>
         </div>
 
         <div className="district-controls">
@@ -97,8 +102,8 @@ export function CityLanding({ cities, allShows, onSelectCity }: CityLandingProps
           <div className="popular-cities-grid">
             {popularCities.map((city) => {
               const stat = cityStats.get(city);
-              const count = stat?.showTitles.size ?? 0;
-              const domainCount = stat?.domains.size ?? 0;
+              const count = stat?.shows ?? 0;
+              const domainCount = stat?.categories ?? 0;
               return (
                 <button
                   key={city}
@@ -136,7 +141,7 @@ export function CityLanding({ cities, allShows, onSelectCity }: CityLandingProps
 
       <div style={{ marginTop: 22 }}>
         <div className="city-section-label">
-          {q ? "Matching Cities" : "All Other Cities Across India"}
+          {q ? "Matching Cities" : "All Cities A to Z"}
         </div>
 
         {otherCities.length === 0 && popularCities.length === 0 ? (
@@ -153,9 +158,12 @@ export function CityLanding({ cities, allShows, onSelectCity }: CityLandingProps
             </button>
           </div>
         ) : (
+          cityGroups.map(({ letter, names }) => (
+          <div key={letter} className="city-letter-group">
+          {letter && <div className="city-letter">{letter}</div>}
           <div className="all-cities-pills">
-            {otherCities.map((city) => {
-              const count = cityStats.get(city)?.showTitles.size ?? 0;
+            {names.map((city) => {
+              const count = cityStats.get(city)?.shows ?? 0;
               return (
                 <button
                   key={city}
@@ -170,6 +178,8 @@ export function CityLanding({ cities, allShows, onSelectCity }: CityLandingProps
               );
             })}
           </div>
+          </div>
+          ))
         )}
       </div>
     </section>

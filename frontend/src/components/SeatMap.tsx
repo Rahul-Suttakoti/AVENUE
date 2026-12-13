@@ -159,7 +159,7 @@ export function SeatMap({
               const showTierDivider = tier !== prevTier;
 
               const dotColor =
-                tier === "VIP" ? "#f59e0b" : tier === "PREMIUM" ? "#0ea5e9" : "#94a3b8";
+                tier === "VIP" ? "#b98a4e" : tier === "PREMIUM" ? "#c8776c" : "#b5aca1";
               const splitAt = Math.ceil(seats.length / 2);
               const leftWing = seats.slice(0, splitAt);
               const rightWing = seats.slice(splitAt);
@@ -274,28 +274,28 @@ export function SeatMap({
         <span className="legend-item">
           <span
             className="legend-swatch"
-            style={{ background: "#dbeafe", borderColor: "#2563eb" }}
+            style={{ background: "#e0362c", borderColor: "#c42b22" }}
           />
           Selected
         </span>
         <span className="legend-item">
           <span
             className="legend-swatch"
-            style={{ background: "#fffbeb", borderColor: "#f59e0b" }}
+            style={{ background: "#fbf3e6", borderColor: "#b98a4e" }}
           />
           Reserved by You (5 min)
         </span>
         <span className="legend-item">
           <span
             className="legend-swatch"
-            style={{ background: "#fff7ed", borderColor: "#fb923c", borderStyle: "dashed" }}
+            style={{ background: "#faf7f2", borderColor: "#b5aca1", borderStyle: "dashed" }}
           />
           Reserved by Others
         </span>
         <span className="legend-item">
           <span
             className="legend-swatch"
-            style={{ background: "#e2e8f0", borderColor: "#cbd5e1" }}
+            style={{ background: "#ebe4da", borderColor: "#dcd3c6" }}
           />
           Sold
         </span>

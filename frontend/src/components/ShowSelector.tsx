@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   Calendar,
@@ -10,7 +10,10 @@ import {
 } from "lucide-react";
 import { formatINR } from "../api";
 import { extractLanguages } from "../languages";
-import type { ShowDomain, ShowSummary } from "../types";
+import type { ShowDomain, ShowSummary, ShowsOverview } from "../types";
+import { DiscoveryHub } from "./DiscoveryHub";
+import { ScrollStrip } from "./ScrollStrip";
+import { ShowPoster } from "./ShowPoster";
 
 export type DomainFilter = "ALL" | ShowDomain;
 export type TimeBucket = "ALL" | "MORNING" | "AFTERNOON" | "EVENING" | "NIGHT";
@@ -25,6 +28,8 @@ interface ShowSelectorProps {
   activeDomain: DomainFilter;
   onChangeDomain: (domain: DomainFilter) => void;
   activeCity: string;
+  overview: ShowsOverview | null;
+  liveBadge: ReactNode;
   onChangeCity: (city: string) => void;
   activeDate: string;
   onChangeDate: (dateKey: string) => void;
@@ -101,6 +106,8 @@ export function ShowSelector({
   activeDomain,
   onChangeDomain,
   activeCity,
+  overview,
+  liveBadge,
   onChangeCity,
   activeDate,
   onChangeDate,
@@ -116,17 +123,6 @@ export function ShowSelector({
   const cityLabel = activeCity === "ALL" ? "All India" : activeCity;
 
   const today = new Date();
-  const stripLength = activeDomain === "MOVIES" || activeDomain === "ALL" ? 30 : 14;
-  const calendarDays = Array.from({ length: stripLength }, (_, idx) => {
-    const d = new Date(today);
-    d.setDate(today.getDate() + idx);
-    const key = toLocalDateKey(d);
-    const dayLabel =
-      idx === 0 ? "Today" : idx === 1 ? "Tmrw" : d.toLocaleDateString("en-IN", { weekday: "short" });
-    const numLabel = d.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-    return { key, dayLabel, numLabel };
-  });
-
   const groupShows = (list: ShowSummary[]) => {
     const map = new Map<
       string,
@@ -228,6 +224,38 @@ export function ShowSelector({
     [allShows, activeCity]
   );
 
+  const categoryShows = useMemo(
+    () =>
+      activeDomain === "ALL" ? cityScopedShows : cityScopedShows.filter((s) => s.domain === activeDomain),
+    [cityScopedShows, activeDomain]
+  );
+
+  // Only dates that have something on, plus the picked one if it has since emptied.
+  const calendarDays = useMemo(() => {
+    const keys = new Set(categoryShows.map((s) => toLocalDateKey(s.starts_at)));
+    if (activeDate !== "ALL") keys.add(activeDate);
+    const now = new Date();
+    const todayKey = toLocalDateKey(now);
+    const tomorrow = new Date(now);
+    tomorrow.setDate(now.getDate() + 1);
+    const tomorrowKey = toLocalDateKey(tomorrow);
+    return Array.from(keys)
+      .sort()
+      .map((key) => {
+        const d = new Date(`${key}T12:00:00`);
+        return {
+          key,
+          dayLabel:
+            key === todayKey
+              ? "Today"
+              : key === tomorrowKey
+              ? "Tmrw"
+              : d.toLocaleDateString("en-IN", { weekday: "short" }),
+          numLabel: d.toLocaleDateString("en-IN", { day: "numeric", month: "short" }),
+        };
+      });
+  }, [categoryShows, activeDate]);
+
   const countForDomainInCity = (domain: DomainFilter) => {
     const matching = cityScopedShows.filter(
       (s) =>
@@ -253,11 +281,12 @@ export function ShowSelector({
     return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
   }, [domainShows, activeDate]);
 
+  // Only the open city's showtimes are loaded, so the other counts come from the overview.
   const countForCity = (city: string) => {
-    const matching = domainShows.filter(
-      (s) => s.city === city && (activeDate === "ALL" || toLocalDateKey(s.starts_at) === activeDate)
-    );
-    return groupShows(matching).length;
+    const byDomain = overview?.cities[city] ?? {};
+    return activeDomain === "ALL"
+      ? Object.values(byDomain).reduce((a, b) => a + b, 0)
+      : byDomain[activeDomain] ?? 0;
   };
 
   const q = searchQuery.trim().toLowerCase();
@@ -288,12 +317,13 @@ export function ShowSelector({
             <MapPin size={13} color="var(--brand)" /> {cityLabel}
           </button>
         </div>
+        {liveBadge}
       </div>
 
       <div className="district-bar" style={{ marginTop: 8 }}>
         <div>
           <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>
-            {domainFriendlyName(activeDomain)} in {cityLabel}
+            {activeDomain === "ALL" ? "All Events" : `All ${domainFriendlyName(activeDomain)}`} in {cityLabel}
           </h2>
           <div style={{ fontSize: 12.5, color: "var(--ink-muted)", marginTop: 3 }}>
             {visibleCards.length} {visibleCards.length === 1 ? "experience" : "experiences"} available · Pick a date or showtime
@@ -369,7 +399,7 @@ export function ShowSelector({
       )}
 
       {/* Calendar Date Strip */}
-      <div className="date-strip" role="group" aria-label="Filter by date">
+      <ScrollStrip label="Filter by date">
         <button
           type="button"
           className={`date-chip ${activeDate === "ALL" ? "active" : ""}`}
@@ -401,7 +431,7 @@ export function ShowSelector({
             aria-label="Pick a specific calendar date"
           />
         </label>
-      </div>
+      </ScrollStrip>
 
       </div>
 
@@ -480,6 +510,22 @@ export function ShowSelector({
           </div>
         )}
 
+      {/* Banner and rows follow the filters above; a search goes straight to its results. */}
+      {!q && visibleCards.length > 0 && (
+        <>
+          <DiscoveryHub
+            key={`${activeCity}-${activeDomain}`}
+            shows={shows}
+            cityLabel={cityLabel}
+            onSelectShow={onSelectShow}
+          />
+          <h3 className="all-shows-title">
+            Browse all {visibleCards.length}{" "}
+            {activeDomain === "ALL" ? "events" : domainFriendlyName(activeDomain).toLowerCase()}
+          </h3>
+        </>
+      )}
+
       {visibleCards.length === 0 ? (
         <div className="card" style={{ marginTop: 14, textAlign: "center" }}>
           <p style={{ margin: "0 0 12px", color: "var(--ink-secondary)", fontSize: 13.5 }}>
@@ -548,6 +594,7 @@ export function ShowSelector({
               onClick={() => onSelectShow(show.id)}
             >
               <div className={`district-poster domain-${show.domain}`}>
+                <ShowPoster title={show.title} domain={show.domain} />
                 <div className="poster-top-row">
                   <span
                     className={`pill ${domainBadgeClass(show.domain)}`}
@@ -565,10 +612,10 @@ export function ShowSelector({
                     </span>
                   )}
                 </div>
-                <div className="poster-title-preview">{show.title}</div>
               </div>
 
               <div className="district-card-body">
+                <div className="poster-title-preview">{show.title}</div>
                 {show.domain === "MOVIES" ? (
                   <>
                     <div style={{ fontSize: 12, color: "var(--ink-secondary)", fontWeight: 500 }}>

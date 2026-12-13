@@ -1,0 +1,56 @@
+name: District sync
+
+# Render's free plan puts the site to sleep after 15 idle minutes, which stops its own sync.
+# This wakes it and starts whatever is due. Needs two repository secrets: SITE_URL and
+# SYNC_CRON_TOKEN (see "Daily District sync" in README.md).
+#
+# Events run hourly, not every 30 minutes: private repositories get 2,000 free Actions minutes
+# a month, and a run that waits for a sleeping site is billed as about 2 minutes.
+
+on:
+  schedule:
+    - cron: "7 * * * *" # events, hourly
+    - cron: "37 */4 * * *" # cinemas in the 12 main cities, every 4 hours
+    - cron: "0 0 * * *" # everything, every city: 05:30 IST
+  workflow_dispatch:
+    inputs:
+      job:
+        description: What to sync
+        type: choice
+        options: [all, events, cinemas, posters]
+        default: all
+
+permissions: {}
+
+concurrency:
+  group: district-sync-${{ github.event.schedule || 'manual' }}
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Start the sync
+        env:
+          SITE_URL: ${{ secrets.SITE_URL }}
+          SYNC_CRON_TOKEN: ${{ secrets.SYNC_CRON_TOKEN }}
+          JOB: ${{ inputs.job || (github.event.schedule == '0 0 * * *' && 'all') || (github.event.schedule == '37 */4 * * *' && 'cinemas') || 'events' }}
+        run: |
+          if [ -z "$SITE_URL" ] || [ -z "$SYNC_CRON_TOKEN" ]; then
+            echo "::warning::Add the SITE_URL and SYNC_CRON_TOKEN repository secrets to turn this on."
+            exit 0
+          fi
+          for attempt in 1 2; do
+            code=$(curl --silent --show-error --max-time 90 --output /tmp/reply --write-out '%{http_code}' \
+              --request POST --header "X-Sync-Cron-Token: $SYNC_CRON_TOKEN" \
+              "${SITE_URL%/}/api/internal/sync/run?job=$JOB") || code=000
+            echo "Attempt $attempt ($JOB): HTTP $code"
+            if [ "$code" = 202 ]; then cat /tmp/reply; exit 0; fi
+            if [ "$code" = 401 ] || [ "$code" = 404 ]; then
+              echo "::error::SYNC_CRON_TOKEN or SITE_URL does not match the site."
+              exit 1
+            fi
+            if [ "$attempt" = 1 ]; then sleep 20; fi
+          done
+          echo "::error::The site did not answer."
+          exit 1

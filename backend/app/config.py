@@ -31,9 +31,27 @@ class Settings(BaseSettings):
     # Hold, sweeper, and automatic catalog sync configuration
     hold_ttl_seconds: int = 300  # ~5 minutes per specification
     sweeper_interval_seconds: float = 3.0
-    catalog_sync_interval_seconds: float = 60.0
+    # A random extra of up to 20% is added, so District is not read on a fixed beat.
+    catalog_sync_interval_seconds: float = 900.0
     district_feed_url: str | None = None
     live_district_web_sync: bool = True
+    # Cities (comma-separated) whose real cinemas and showtimes are read from District's public
+    # movie pages (see app/services/cinema_sync.py). Empty turns it off.
+    cinema_sync_cities: str = (
+        "Bengaluru,Mumbai,Delhi NCR,Hyderabad,Pune,Chennai,Kolkata,Goa,Ahmedabad,Jaipur,"
+        "Chandigarh,Lucknow"
+    )
+    cinema_sync_interval_hours: float = 4.0
+    # A city someone is browsing right now is re-read this often instead.
+    cinema_sync_active_minutes: float = 30.0
+    # Also read every other city District lists (app/data/district_cities.json): once a day,
+    # or when someone opens a city whose showtimes are older than the hours below.
+    cinema_sync_all_cities: bool = True
+    cinema_sync_other_open_hours: float = 6.0
+    # Importing pauses while the disk has less free space than this.
+    cinema_sync_min_free_gb: float = 1.5
+    # Lets an outside timer start a sync through POST /api/internal/sync/run. Unset turns it off.
+    sync_cron_token: str | None = None
     run_embedded_sweeper: bool = True
 
     # Partner listings connector (see app/listings/). "sample" uses local fixture data and
@@ -58,11 +76,9 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60
 
-    # OAuth 2.0 Providers (optional external credentials; local consent flow when unset)
+    # OAuth 2.0 Provider (Google only) (optional external credentials; local consent flow when unset)
     google_client_id: str | None = None
     google_client_secret: str | None = None
-    github_client_id: str | None = None
-    github_client_secret: str | None = None
     oauth_redirect_base_url: str = "http://127.0.0.1:5173"
 
     # Mock payment webhook secret

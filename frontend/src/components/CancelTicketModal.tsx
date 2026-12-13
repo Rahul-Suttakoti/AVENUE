@@ -106,7 +106,7 @@ export function CancelTicketModal({
                 style={{
                   marginTop: 8,
                   fontSize: 12,
-                  color: preview.cancellable ? "#047857" : "var(--rose)",
+                  color: preview.cancellable ? "var(--emerald)" : "var(--rose)",
                   display: "flex",
                   alignItems: "center",
                   gap: 6,

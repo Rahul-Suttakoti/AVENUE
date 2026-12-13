@@ -11,6 +11,7 @@ import type {
   PaymentAttempt,
   SeatMapResponse,
   ShowSummary,
+  ShowsOverview,
   TokenResponse,
   WaitingRoomStatus,
 } from "./types";
@@ -88,16 +89,16 @@ export const api = {
 
   logout: () => request<{ status: string }>("/api/auth/logout", { method: "POST" }),
 
-  oauthStart: (provider: "google" | "github") =>
+  oauthStart: (provider: "google") =>
     request<{
-      provider: "google" | "github";
+      provider: "google";
       mode: "external" | "local_consent";
       state: string;
       authorize_url: string | null;
     }>(`/api/auth/oauth/${provider}/start`),
 
   oauthCallback: (
-    provider: "google" | "github",
+    provider: "google",
     params: { state: string; code?: string; email?: string; display_name?: string }
   ) =>
     request<TokenResponse>(`/api/auth/oauth/${provider}/callback`, {
@@ -125,9 +126,16 @@ export const api = {
     return request<ShowSummary[]>(`/api/shows${suffix}`);
   },
 
+  listShowsByIds: (ids: number[]) =>
+    request<ShowSummary[]>(`/api/shows?${ids.map((id) => `ids=${id}`).join("&")}`),
+
+  getOverview: () => request<ShowsOverview>("/api/shows/overview"),
+
   getSeatMap: (showId: number, bypassCache = false) =>
     request<SeatMapResponse>(`/api/shows/${showId}/seats?bypass_cache=${bypassCache}`),
 
+  getPosters: () =>
+    request<Record<string, { vertical: string; horizontal?: string }>>("/api/shows/posters"),
   getSyncStatus: () => request<CatalogSyncStatus>("/api/shows/sync-status"),
 
   holdSeats: (params: {

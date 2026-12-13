@@ -107,3 +107,25 @@ async def test_production_seeds_only_configured_admin(tmp_path):
         for key in ("ENVIRONMENT", "JWT_SECRET_KEY", "WEBHOOK_SECRET", "LISTINGS_WEBHOOK_SECRET", "ADMIN_PASSWORD"):
             os.environ.pop(key, None)
         get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_github_oauth_removed(prod_client):
+    assert (await prod_client.get("/api/auth/oauth/github/start")).status_code == 404
+    res = await prod_client.post("/api/auth/oauth/github/callback", json={"state": "x", "email": "a@b.c"})
+    assert res.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_load_test_header_does_not_bypass_rate_limit_in_production(prod_client, monkeypatch):
+    os.environ.update(RATE_LIMIT_ENABLED="true", RATE_LIMIT_REQUESTS="2", RATE_LIMIT_WINDOW_SECONDS="60")
+    get_settings.cache_clear()
+    try:
+        headers = {"X-Load-Test-Bypass": "true"}
+        codes = [(await prod_client.get("/api/shows", headers=headers)).status_code for _ in range(4)]
+        assert 429 in codes
+    finally:
+        for key in ("RATE_LIMIT_REQUESTS", "RATE_LIMIT_WINDOW_SECONDS"):
+            os.environ.pop(key, None)
+        os.environ["RATE_LIMIT_ENABLED"] = "false"
+        get_settings.cache_clear()

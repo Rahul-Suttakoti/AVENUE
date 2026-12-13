@@ -3,7 +3,6 @@ import {
   ClipboardList,
   LogIn,
   LogOut,
-  ShieldCheck,
   SlidersHorizontal,
   Ticket,
 } from "lucide-react";
@@ -41,7 +40,7 @@ export function Header({
       <div className="topbar-inner">
         <div className="brand-group">
           <div className="brand-logo" aria-hidden="true">
-            <ShieldCheck size={20} />
+            <span className="brand-logo-letter">A</span>
           </div>
           <div>
             <h1 className="brand-title">AVENUE</h1>

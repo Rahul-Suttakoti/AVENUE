@@ -6,6 +6,7 @@ import type { AuditLog, AuthUser, ShowSummary } from "../types";
 interface AuditCenterProps {
   user: AuthUser | null;
   shows: ShowSummary[];
+  activityTick: number; // goes up when something happened on the server
   onOpenAuth: () => void;
 }
 
@@ -32,6 +33,12 @@ const EVENT_LABELS: Record<string, string> = {
   ADMIN_SCHEDULE_SYNCED: "Event Schedule Refreshed",
   CATALOG_AUTO_SYNCED: "Catalog Auto-Updated",
   SYSTEM_SEEDED: "Catalog Initialized",
+  TICKET_CANCELLED_REFUNDED: "Ticket Cancelled, Refunded",
+  PARTNER_LISTINGS_SYNCED: "Partner Listings Updated",
+  DISTRICT_DATE_UPDATED: "Event Date Updated",
+  DISTRICT_PRICE_UPDATED: "Event Prices Updated",
+  DISTRICT_DATE_CHANGE_KEPT: "Date Change Not Applied",
+  DISTRICT_EVENT_ENDED: "Event Ended",
 };
 
 function friendlyRole(role: string): string {
@@ -56,7 +63,7 @@ function eventBadgeClass(eventType: string): string {
   return "pill-blue";
 }
 
-export function AuditCenter({ user, shows, onOpenAuth }: AuditCenterProps) {
+export function AuditCenter({ user, shows, activityTick, onOpenAuth }: AuditCenterProps) {
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [showFilter, setShowFilter] = useState<string>("");
   const [eventFilter, setEventFilter] = useState<string>("");
@@ -86,7 +93,7 @@ export function AuditCenter({ user, shows, onOpenAuth }: AuditCenterProps) {
 
   useEffect(() => {
     fetchLogs();
-  }, [fetchLogs]);
+  }, [fetchLogs, activityTick]);
 
   if (!user || !authorized) {
     return (

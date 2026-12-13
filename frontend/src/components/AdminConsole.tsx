@@ -8,6 +8,7 @@ import type { AuthUser, Booking, ShowDomain, ShowSummary } from "../types";
 interface AdminConsoleProps {
   user: AuthUser | null;
   shows: ShowSummary[];
+  activityTick: number; // goes up when something happened on the server
   onRefreshParent: () => Promise<void>;
   onOpenAuth: () => void;
 }
@@ -29,6 +30,7 @@ function bookingStatusText(status: string): string {
 export function AdminConsole({
   user,
   shows,
+  activityTick,
   onRefreshParent,
   onOpenAuth,
 }: AdminConsoleProps) {
@@ -71,7 +73,7 @@ export function AdminConsole({
 
   useEffect(() => {
     loadAdminData();
-  }, [loadAdminData]);
+  }, [loadAdminData, activityTick]);
 
   if (!user || !isAdmin) {
     return (

@@ -56,7 +56,7 @@ class TokenResponse(BaseModel):
 class OAuthStartOut(BaseModel):
     """OAuth start payload with CSRF state and mode."""
 
-    provider: Literal["google", "github"]
+    provider: Literal["google"]
     mode: Literal["external", "local_consent"]
     state: str
     authorize_url: str | None = None
