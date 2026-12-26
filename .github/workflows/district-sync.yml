@@ -40,6 +40,7 @@ jobs:
             echo "::warning::Add the SITE_URL and SYNC_CRON_TOKEN repository secrets to turn this on."
             exit 0
           fi
+          code=000
           for attempt in 1 2; do
             code=$(curl --silent --show-error --max-time 90 --output /tmp/reply --write-out '%{http_code}' \
               --request POST --header "X-Sync-Cron-Token: $SYNC_CRON_TOKEN" \
@@ -47,10 +48,10 @@ jobs:
             echo "Attempt $attempt ($JOB): HTTP $code"
             if [ "$code" = 202 ]; then cat /tmp/reply; exit 0; fi
             if [ "$code" = 401 ] || [ "$code" = 404 ]; then
-              echo "::error::SYNC_CRON_TOKEN or SITE_URL does not match the site."
+              echo "::error::SYNC_CRON_TOKEN or SITE_URL does not match the site (HTTP $code)."
               exit 1
             fi
             if [ "$attempt" = 1 ]; then sleep 20; fi
           done
-          echo "::error::The site did not answer."
+          echo "::error::The site did not answer (last HTTP status: $code)."
           exit 1

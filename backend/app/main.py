@@ -18,7 +18,7 @@ from app.config import get_settings
 from app.database import Base, get_engine, get_session_factory
 from app.redis_service import get_redis_service
 from app.seed import seed_initial_data
-from app.services.catalog_sync import run_catalog_sync_loop, sync_district_catalog
+from app.services.catalog_sync import run_catalog_sync_loop
 from app.services.cinema_sync import run_cinema_sync_loop
 from app.services import sync_jobs
 from app.services.live import close_streams_on_shutdown_signal
@@ -40,8 +40,6 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     factory = get_session_factory()
     async with factory() as session:
         await seed_initial_data(session)
-        if settings.run_embedded_sweeper:
-            await sync_district_catalog(session)
 
     close_streams_on_shutdown_signal()
     stop_event = asyncio.Event()
