@@ -46,6 +46,45 @@ def _load_seed_shows() -> list[dict]:
     return []
 
 
+def _normalize_seed_start_times(seed_shows: list[dict], now: datetime) -> list[dict]:
+    """Keep explicit feed schedules relative while ensuring they are still in the future."""
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+
+    parsed_starts: list[datetime] = []
+    for spec in seed_shows:
+        raw_start = spec.get("starts_at")
+        if not raw_start:
+            continue
+        parsed = datetime.fromisoformat(str(raw_start))
+        parsed_starts.append(
+            parsed.replace(tzinfo=timezone.utc)
+            if parsed.tzinfo is None
+            else parsed.astimezone(timezone.utc)
+        )
+
+    shift = timedelta(0)
+    if parsed_starts:
+        earliest = min(parsed_starts)
+        if earliest <= now:
+            shift = (now - earliest) + timedelta(hours=24)
+
+    normalized: list[dict] = []
+    for spec in seed_shows:
+        copy = spec.copy()
+        raw_start = copy.get("starts_at")
+        if raw_start:
+            parsed = datetime.fromisoformat(str(raw_start))
+            parsed = (
+                parsed.replace(tzinfo=timezone.utc)
+                if parsed.tzinfo is None
+                else parsed.astimezone(timezone.utc)
+            )
+            copy["starts_at"] = (parsed + shift).isoformat()
+        normalized.append(copy)
+    return normalized
+
+
 def _slugify(title: str) -> str:
     clean = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
     return f"{clean[:60]}-{uuid.uuid4().hex[:6]}"
@@ -232,6 +271,7 @@ async def bulk_insert_shows(
     if not seed_shows:
         return 0
 
+    seed_shows = _normalize_seed_start_times(seed_shows, now)
     show_rows: list[dict] = []
     for spec in seed_shows:
         if spec.get("starts_at"):
